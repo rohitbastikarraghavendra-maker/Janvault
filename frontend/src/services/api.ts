@@ -1,3 +1,19 @@
+import type {
+  DemoStoreState,
+  QualityCheckItem,
+  RTIDocument,
+  RTIRequest,
+} from '../types/rti';
+import { httpApi } from './httpApi';
+import {
+  formatDemoDisplayDate,
+  getEffectiveDateObj,
+  mockApi,
+  toIsoDate,
+} from './mockApi';
+
+export { formatDemoDisplayDate, getEffectiveDateObj, toIsoDate };
+
 export type ThemeMode = 'light' | 'dark';
 
 const THEME_STORAGE_KEY = 'rti_theme';
@@ -31,3 +47,44 @@ export function setThemePreference(theme: ThemeMode): void {
     // Ignore storage access errors in restricted contexts
   }
 }
+
+export interface RTIApiClient {
+  getStoreState(): Promise<DemoStoreState>;
+  listRequests(): Promise<RTIRequest[]>;
+  getRequest(id: number): Promise<RTIRequest | null>;
+  setActiveRequest(id: number | null): Promise<void>;
+  analyzeQuestion(rawQuestion: string, existingRequestId?: number): Promise<RTIRequest>;
+  selectAuthority(id: number, authorityId: string): Promise<RTIRequest>;
+  generateDraft(
+    id: number,
+    options?: { authorityId?: string; regenerate?: boolean }
+  ): Promise<RTIRequest>;
+  updateDraftText(id: number, draftText: string): Promise<RTIRequest>;
+  validateDraft(id: number, draftText?: string): Promise<QualityCheckItem[]>;
+  markReadyToFile(id: number): Promise<RTIRequest>;
+  saveApplicant(
+    id: number,
+    payload: {
+      name: string;
+      email: string;
+      mobile: string;
+      otp: string;
+      isBplExempt?: boolean;
+    }
+  ): Promise<RTIRequest>;
+  addDocument(
+    id: number,
+    doc: Omit<RTIDocument, 'id' | 'uploadedAt'>
+  ): Promise<RTIRequest>;
+  removeDocument(id: number, docId: string): Promise<RTIRequest>;
+  processPayment(id: number, simulateResult: 'SUCCESS' | 'FAILED'): Promise<RTIRequest>;
+  submitRequest(id: number, confirmed: boolean): Promise<RTIRequest>;
+  saveFirstAppeal(id: number, firstAppealDraft: string): Promise<RTIRequest>;
+  advanceDemoClock(days: number): Promise<DemoStoreState>;
+  runThirtyDayDemo(): Promise<DemoStoreState>;
+  resetDemo(): Promise<DemoStoreState>;
+}
+
+export const isDemoMode = import.meta.env.VITE_DEMO_MODE !== 'false';
+
+export const rtiApi: RTIApiClient = isDemoMode ? mockApi : httpApi;
