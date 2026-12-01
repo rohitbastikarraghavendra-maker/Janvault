@@ -107,6 +107,15 @@ describe('Home Page Examples — Deterministic Rules Engine', () => {
     expect(suitability.grievanceGuidance?.reframeSuggestion.length).toBeGreaterThan(20);
     expect(match.recommended.id).toBe('municipal');
   });
+
+  it('rejects random chatter, jokes, and gibberish as unsuitable non-RTI inputs', () => {
+    for (const badPrompt of ['hahaha you fool', 'hello world', '2evgrqo4 hvtoii2iq4rhlviu']) {
+      const intent = analyzeIntent(badPrompt);
+      const suitability = evaluateSuitability(badPrompt, intent);
+      expect(suitability.isSuitable).toBe(false);
+      expect(suitability.route).toBe('rti');
+    }
+  });
 });
 
 describe('Five Statutory Pre-Filing Quality Checks & Templates', () => {

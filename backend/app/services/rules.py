@@ -225,6 +225,7 @@ GRIEVANCE_TRIGGERS = [
 
 RECORD_TRIGGERS = [
     "how much",
+    "how many",
     "spend",
     "spent",
     "expenditure",
@@ -234,19 +235,88 @@ RECORD_TRIGGERS = [
     "clearances",
     "clearance",
     "copy of",
+    "copies of",
     "list of",
     "provide",
+    "furnish",
     "records",
+    "record",
     "data",
     "audit",
     "report",
+    "reports",
     "sanctioned",
     "allocated",
     "procurement",
     "tender",
+    "tenders",
     "maintenance contract",
     "repair log",
+    "information",
+    "details",
+    "status",
+    "funds",
+    "grant",
+    "scheme",
+    "pension",
+    "ration",
+    "scholarship",
+    "license",
+    "permit",
+    "circular",
+    "notification",
+    "document",
+    "documents",
+    "accounts",
+    "statement",
+    "inspection",
+    "toll",
+    "जानकारी",
+    "विवरण",
+    "रिकॉर्ड",
+    "बजट",
+    "खर्च",
+    "सूची",
 ]
+
+PUBLIC_DOMAIN_MARKERS = [
+    "ministry",
+    "department",
+    "government",
+    "govt",
+    "hospital",
+    "hospitals",
+    "school",
+    "university",
+    "college",
+    "railway",
+    "railways",
+    "highway",
+    "municipal",
+    "corporation",
+    "nagar nigam",
+    "panchayat",
+    "police",
+    "district",
+    "authority",
+    "office",
+    "officer",
+    "rti",
+    "pwd",
+    "nhai",
+    "cdsco",
+    "dghs",
+    "ugc",
+    "cbse",
+    "gst",
+    "tax",
+]
+
+SUITABILITY_NONSENSE_RE = re.compile(
+    r"\b(hahaha+|hehe+|lol+|lmao|rofl|fool|idiot|stupid|asdf\w*|qwerty\w*|zxcvbn\w*|blah+|lorem\s+ipsum|test123|gibberish)\b",
+    re.IGNORECASE,
+)
+SUITABILITY_REPEAT_RE = re.compile(r"([^-\s=])\1{6,}")
 
 
 def get_authority_by_id(authority_id: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -367,10 +437,29 @@ def analyze_intent(raw_question: str) -> Dict[str, Any]:
     }
 
 
+def _has_mixed_alphanum_gibberish(text: str) -> bool:
+    allowed = {"pwd", "rti", "pio", "faa", "gst", "ugc", "iit", "nit", "bpl", "mcd", "dghs", "cdsco", "cpio", "spio", "nha", "rbi", "mrs", "shri", "smt"}
+    for raw in text.split():
+        clean = raw.strip(",;:\"'`!?")
+        if not clean:
+            continue
+        for part in [p for p in re.split(r"[./\\]+", clean) if p]:
+            if re.match(r"^[\u0900-\u097F]+$", part) or re.match(r"^[\d\-–(),/]+$", part):
+                continue
+            if re.match(r"^\d+\([a-z0-9]+\)$", part, re.I):
+                continue
+            if re.search(r"[a-zA-Z]", part) and re.search(r"\d", part) and not re.match(r"^\d+(st|nd|rd|th)$", part, re.I):
+                return True
+            if re.match(r"^[a-zA-Z]{3,}$", part) and not re.search(r"[aeiouy]", part, re.I) and part.lower() not in allowed:
+                return True
+    return False
+
+
 def evaluate_suitability(raw_question: str, intent: Dict[str, Any]) -> Dict[str, Any]:
-    lower = raw_question.lower()
-    grievance_hits = [m for m in GRIEVANCE_TRIGGERS if m in lower or m in raw_question]
-    record_hits = [m for m in RECORD_TRIGGERS if m in lower]
+    trimmed = raw_question.strip()
+    lower = trimmed.lower()
+    grievance_hits = [m for m in GRIEVANCE_TRIGGERS if m in lower or m in trimmed]
+    record_hits = [m for m in RECORD_TRIGGERS if m in lower or m in trimmed]
 
     is_grievance = len(grievance_hits) > 0 and (
         len(record_hits) == 0 or len(grievance_hits) > len(record_hits)
@@ -378,11 +467,11 @@ def evaluate_suitability(raw_question: str, intent: Dict[str, Any]) -> Dict[str,
 
     if is_grievance:
         is_municipal = any(
-            t in raw_question or t in lower
+            t in trimmed or t in lower
             for t in ("नगर निगम", "स्ट्रीट लाइट", "municipal", "streetlight", "street light", "road")
         )
         period_text = intent.get("period") or "the last three months"
-        if any(t in raw_question or t in lower for t in ("स्ट्रीट लाइट", "streetlight", "street light", "नगर निगम")):
+        if any(t in trimmed or t in lower for t in ("स्ट्रीट लाइट", "streetlight", "street light", "नगर निगम")):
             reframe = (
                 "Provide copies of the ward-wise streetlight maintenance contracts, repair logs, "
                 "contractor work orders, and expenditure incurred by the Municipal Corporation (Nagar Nigam) "
@@ -412,6 +501,31 @@ def evaluate_suitability(raw_question: str, intent: Dict[str, Any]) -> Dict[str,
                 "portalUrl": "https://pgportal.gov.in/",
                 "reframeSuggestion": reframe,
             },
+        }
+
+    has_domain_signal = (
+        intent.get("level") != "Unknown"
+        or bool(intent.get("tags"))
+        or any(m in lower for m in PUBLIC_DOMAIN_MARKERS)
+    )
+    has_record_signal = len(record_hits) > 0
+    is_nonsense = (
+        len(trimmed) < 10
+        or bool(SUITABILITY_NONSENSE_RE.search(trimmed))
+        or bool(SUITABILITY_REPEAT_RE.search(trimmed))
+        or _has_mixed_alphanum_gibberish(trimmed)
+    )
+
+    if is_nonsense or (not has_record_signal and not has_domain_signal):
+        return {
+            "isSuitable": False,
+            "route": "rti",
+            "headline": "This does not look like a valid RTI information request.",
+            "explanation": (
+                "Please describe the specific government records, budgets, approvals, orders, or data you want, "
+                "along with the concerned department or time period. Random chatter, jokes, or garbled text cannot "
+                "be routed to a Public Information Officer."
+            ),
         }
 
     return {

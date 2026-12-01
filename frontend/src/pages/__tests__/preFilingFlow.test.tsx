@@ -313,6 +313,24 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     expect(findButton('Continue to filing').disabled).toBe(false);
   });
 
+  it('rejects random chatter on /suitability and disables Continue to authority', async () => {
+    await renderFlow('/');
+    await flushUi();
+
+    const textarea = container.querySelector('#rti-question-input') as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeTextareaValue(textarea, 'hahaha you fool');
+    });
+    await act(async () => {
+      findButton('Continue').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('CLARIFICATION NEEDED');
+    expect(container.textContent).toContain('This does not look like a valid RTI information request.');
+    expect(findButton('Continue to authority').disabled).toBe(true);
+  });
+
   it('Route guard: redirects to Home when no pre-filing draft exists', async () => {
     // Submit the seed request so zero DRAFT/READY_TO_FILE requests exist
     await mockApi.runThirtyDayDemo();

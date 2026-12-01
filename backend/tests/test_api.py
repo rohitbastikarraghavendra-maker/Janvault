@@ -114,6 +114,12 @@ def test_analyze_all_four_examples():
     assert r4_reframed.status_code == 200
     assert r4_reframed.json()["suitability"]["isSuitable"] is True
 
+    # Random chatter / non-RTI text should be marked unsuitable
+    r_bad = client.post("/api/rti/analyze", json={"raw_question": "hahaha you fool"})
+    assert r_bad.status_code == 200
+    assert r_bad.json()["suitability"]["isSuitable"] is False
+    assert r_bad.json()["suitability"]["route"] == "rti"
+
 
 def test_full_lifecycle_validation_and_submission():
     created = client.post(

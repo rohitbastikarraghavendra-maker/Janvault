@@ -124,7 +124,9 @@ export function SuitabilityPage() {
                   />
                   <div className="min-w-0">
                     <p className="eyebrow text-amber-700 dark:text-amber-400">
-                      GRIEVANCE REDIRECT
+                      {suitability.route === 'grievance'
+                        ? 'GRIEVANCE REDIRECT'
+                        : 'CLARIFICATION NEEDED'}
                     </p>
                     <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
                       {suitability.headline}
