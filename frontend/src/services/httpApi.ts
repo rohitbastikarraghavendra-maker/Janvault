@@ -10,6 +10,8 @@ const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
   'http://localhost:8000';
 
+let selectedRequestId: number | null = null;
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: {
@@ -20,8 +22,17 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
-    const message = await res.text().catch(() => res.statusText);
-    throw new Error(message || `HTTP ${res.status}`);
+    const rawText = await res.text().catch(() => '');
+    let message = res.statusText || `HTTP ${res.status}`;
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText) as { detail?: string };
+        message = parsed.detail || rawText;
+      } catch {
+        message = rawText;
+      }
+    }
+    throw new Error(message);
   }
   return (await res.json()) as T;
 }
@@ -29,10 +40,14 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 export const httpApi: RTIApiClient = {
   async getStoreState(): Promise<DemoStoreState> {
     const requests = await this.listRequests();
+    const maxId = requests.reduce((acc, r) => Math.max(acc, r.id), 0);
+    const activeValid =
+      selectedRequestId !== null &&
+      requests.some((r) => r.id === selectedRequestId);
     return {
       demoDateOffsetDays: 0,
-      nextId: requests.length + 1,
-      activeRequestId: requests[0]?.id ?? null,
+      nextId: maxId + 1,
+      activeRequestId: activeValid ? selectedRequestId : (requests[0]?.id ?? null),
       requests,
     };
   },
@@ -42,18 +57,36 @@ export const httpApi: RTIApiClient = {
   },
 
   async getRequest(id: number): Promise<RTIRequest | null> {
-    return requestJson<RTIRequest | null>(`/api/rti/${id}`);
-  },
-
-  async setActiveRequest(_id: number | null): Promise<void> {
-    // Client-side selection in production mode
-  },
-
-  async analyzeQuestion(rawQuestion: string): Promise<RTIRequest> {
-    return requestJson<RTIRequest>('/api/rti/analyze', {
-      method: 'POST',
-      body: JSON.stringify({ raw_question: rawQuestion }),
+    const res = await fetch(`${API_BASE}/api/rti/${id}`, {
+      headers: { 'Content-Type': 'application/json' },
     });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => res.statusText);
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as RTIRequest;
+  },
+
+  async setActiveRequest(id: number | null): Promise<void> {
+    selectedRequestId = id;
+  },
+
+  async analyzeQuestion(
+    rawQuestion: string,
+    existingRequestId?: number
+  ): Promise<RTIRequest> {
+    const req = await requestJson<RTIRequest>('/api/rti/analyze', {
+      method: 'POST',
+      body: JSON.stringify({
+        raw_question: rawQuestion,
+        existing_request_id: existingRequestId,
+      }),
+    });
+    selectedRequestId = req.id;
+    return req;
   },
 
   async selectAuthority(id: number, authorityId: string): Promise<RTIRequest> {
