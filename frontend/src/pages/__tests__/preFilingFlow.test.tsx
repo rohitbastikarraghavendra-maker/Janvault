@@ -265,6 +265,54 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     expect(findButton('Continue to filing').disabled).toBe(false);
   });
 
+  it('Regenerate updates the draft text and appending random text fails checks until regenerated', async () => {
+    await renderFlow('/draft');
+    await flushUi();
+
+    const textarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
+    const initialDraft = textarea.value;
+
+    // Manipulate generated text with random non-RTI text
+    await act(async () => {
+      setNativeTextareaValue(textarea, `${initialDraft}\nSome random information blah.`);
+    });
+
+    await act(async () => {
+      findButton('Run quality checks').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('Action needed');
+    expect(findButton('Continue to filing').disabled).toBe(true);
+
+    // Go back to /draft and click Regenerate to restore a distinct, valid Section 6 draft
+    await act(async () => {
+      const editLink = Array.from(container.querySelectorAll('a')).find((a) =>
+        a.textContent?.includes('Edit draft')
+      ) as HTMLAnchorElement;
+      editLink.click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      findButton('Regenerate').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('Regenerated!');
+    const updatedTextarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
+    expect(updatedTextarea.value).not.toBe(initialDraft);
+    expect(updatedTextarea.value).not.toContain('Some random information blah');
+
+    await act(async () => {
+      findButton('Run quality checks').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('Ready to file');
+    expect(findButton('Continue to filing').disabled).toBe(false);
+  });
+
   it('Route guard: redirects to Home when no pre-filing draft exists', async () => {
     // Submit the seed request so zero DRAFT/READY_TO_FILE requests exist
     await mockApi.runThirtyDayDemo();

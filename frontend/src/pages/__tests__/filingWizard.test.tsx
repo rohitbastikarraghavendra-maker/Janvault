@@ -90,23 +90,33 @@ describe('5-Step RTI Filing Wizard (/filing/:id/applicant -> submit)', () => {
 
     const otpInput = container.querySelector('#applicant-otp') as HTMLInputElement;
     expect(otpInput).not.toBeNull();
+    expect(findButton('Continue to documents').disabled).toBe(true);
 
-    // Wrong OTP 000000 stays on /applicant with error
+    // Wrong OTP 000000 fails Verify OTP, keeps Continue disabled, and stays on /applicant
     await act(async () => {
       setInputValue(otpInput, '000000');
     });
     await act(async () => {
-      findButton('Continue to documents').click();
+      findButton('Verify OTP').click();
     });
     await flushUi();
 
     expect(container.textContent).toContain('Applicant details');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('123456');
+    expect(findButton('Continue to documents').disabled).toBe(true);
 
-    // Valid OTP 123456 advances to /documents
+    // Valid OTP 123456 verifies and unlocks Continue to documents
     await act(async () => {
       setInputValue(otpInput, '123456');
     });
+    await act(async () => {
+      findButton('Verify OTP').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('OTP verified');
+    expect(findButton('Continue to documents').disabled).toBe(false);
+
     await act(async () => {
       findButton('Continue to documents').click();
     });
@@ -214,6 +224,10 @@ describe('5-Step RTI Filing Wizard (/filing/:id/applicant -> submit)', () => {
     await act(async () => {
       setInputValue(otpInput, '123456');
     });
+    await act(async () => {
+      findButton('Verify OTP').click();
+    });
+    await flushUi();
     await act(async () => {
       findButton('Continue to documents').click();
     });

@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { AUTHORITIES } from '../../data/authorities';
 import { generateFirstAppealDraft } from '../appealGenerator';
 import { matchAuthorities } from '../authorityMatcher';
-import { generateSection6Draft } from '../draftGenerator';
+import {
+  generateNextSection6Draft,
+  generateSection6Draft,
+} from '../draftGenerator';
 import { analyzeIntent } from '../intentAnalyzer';
 import { runQualityChecks } from '../qualityChecker';
 import { evaluateSuitability } from '../suitabilityEngine';
@@ -149,6 +152,101 @@ describe('Five Statutory Pre-Filing Quality Checks & Templates', () => {
     expect(checks.find((c) => c.id === 'jurisdiction')?.passed).toBe(false);
     expect(checks.find((c) => c.id === 'information')?.passed).toBe(false);
     expect(checks.find((c) => c.id === 'specificity')?.passed).toBe(false);
+  });
+
+  it('rejects random manipulated text, gibberish, stray trailing lines, and vague bullet points', () => {
+    const withRandom = `${baseDraft.draftText}\nSome random information I added here.`;
+    const checksRandom = runQualityChecks({
+      selectedAuthorityId: 'mohfw',
+      intent: baseIntent,
+      draftText: withRandom,
+    });
+    expect(checksRandom.find((c) => c.id === 'specificity')?.passed).toBe(false);
+
+    const withGibberish = baseDraft.draftText.replace(
+      'operational consumables.',
+      'operational consumables asdfghjkl.'
+    );
+    const checksGibberish = runQualityChecks({
+      selectedAuthorityId: 'mohfw',
+      intent: baseIntent,
+      draftText: withGibberish,
+    });
+    expect(checksGibberish.find((c) => c.id === 'specificity')?.passed).toBe(false);
+
+    const withVaguePoint = baseDraft.draftText.replace(
+      '4. Copies of utilization certificates, inspection approvals, or audit reports pertaining to 2025.',
+      '4. Tell me something random about the weather today in 2025.'
+    );
+    const checksVague = runQualityChecks({
+      selectedAuthorityId: 'mohfw',
+      intent: baseIntent,
+      draftText: withVaguePoint,
+    });
+    expect(checksVague.find((c) => c.id === 'specificity')?.passed).toBe(false);
+
+    const withMixedGibberish = baseDraft.draftText.replace(
+      'during 2025.',
+      'during 2024-25.2evgrqo4 hvtoii2iq4rhlviu 3g1oc'
+    );
+    const checksMixed = runQualityChecks({
+      selectedAuthorityId: 'mohfw',
+      intent: baseIntent,
+      draftText: withMixedGibberish,
+    });
+    expect(checksMixed.find((c) => c.id === 'specificity')?.passed).toBe(false);
+
+    const withLetterGibberish = baseDraft.draftText.replace(
+      'operational consumables.',
+      'operational consumables flkdsaj evgrqo.'
+    );
+    const checksLetters = runQualityChecks({
+      selectedAuthorityId: 'mohfw',
+      intent: baseIntent,
+      draftText: withLetterGibberish,
+    });
+    expect(checksLetters.find((c) => c.id === 'specificity')?.passed).toBe(false);
+  });
+
+  it('cycles through distinct valid Section 6 variants on regenerate', () => {
+    const v1 = generateNextSection6Draft(
+      {
+        rawQuestion: basePrompt,
+        intent: baseIntent,
+        authorityId: 'mohfw',
+        applicantName: 'Demo Applicant',
+        effectiveDate: '01 Dec 2026',
+      },
+      baseDraft.draftText
+    );
+    expect(v1.draftText).not.toBe(baseDraft.draftText);
+    expect(
+      runQualityChecks({
+        selectedAuthorityId: 'mohfw',
+        intent: baseIntent,
+        draftText: v1.draftText,
+      }).every((c) => c.passed)
+    ).toBe(true);
+
+    const v2 = generateNextSection6Draft(
+      {
+        rawQuestion: basePrompt,
+        intent: baseIntent,
+        authorityId: 'mohfw',
+        applicantName: 'Demo Applicant',
+        effectiveDate: '01 Dec 2026',
+      },
+      v1.draftText
+    );
+    expect(v2.draftText).not.toBe(v1.draftText);
+    expect(v2.draftText).not.toBe(baseDraft.draftText);
+    expect(
+      runQualityChecks({
+        selectedAuthorityId: 'mohfw',
+        intent: baseIntent,
+        draftText: v2.draftText,
+      }).every((c) => c.passed)
+    ).toBe(true);
   });
 
   it('generates Section 19(1) First Appeal addressed to the authority FAA', () => {

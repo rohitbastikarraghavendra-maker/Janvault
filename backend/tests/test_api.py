@@ -131,11 +131,23 @@ def test_full_lifecycle_validation_and_submission():
     assert char_check["passed"] is False
     assert client.post(f"/api/rti/{rti_id}/ready").status_code == 400
 
-    # Restore valid draft and mark READY_TO_FILE
+    # Manipulated random text & mixed alphanumeric gibberish fail specificity validation
+    for bad_text in (
+        created["draftText"] + "\nSome random information blah.",
+        created["draftText"].replace("during 2025.", "during 2024-25.2evgrqo4 hvtoii2iq4rhlviu 3g1oc"),
+    ):
+        checks_random = client.post(
+            f"/api/rti/{rti_id}/validate", json={"draftText": bad_text}
+        ).json()
+        spec_check = next(c for c in checks_random if c["id"] == "specificity")
+        assert spec_check["passed"] is False
+
+    # Restore valid draft with regenerate=True producing a distinct variant and mark READY_TO_FILE
     regenerated = client.post(
         f"/api/rti/{rti_id}/draft", json={"authority_id": "mohfw", "regenerate": True}
     )
     assert regenerated.status_code == 200
+    assert regenerated.json()["draftText"] != created["draftText"]
     ready = client.post(f"/api/rti/{rti_id}/ready")
     assert ready.status_code == 200
     assert ready.json()["status"] == "READY_TO_FILE"

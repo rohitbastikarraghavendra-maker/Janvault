@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from .rules import generate_section6_draft, get_authority_by_id
+from .rules import generate_next_section6_draft, generate_section6_draft, get_authority_by_id
 
 
 def draft_with_optional_llm(
@@ -14,17 +14,30 @@ def draft_with_optional_llm(
     authority_id: Optional[str],
     applicant_name: str = "Demo Applicant",
     effective_date: Optional[str] = None,
+    regenerate: bool = False,
+    current_draft_text: Optional[str] = None,
 ) -> Dict[str, str]:
     """
     Uses OPENAI_API_KEY or GEMINI_API_KEY to refine a Section 6 RTI draft when configured.
     Falls back deterministically to the Section 6 template engine otherwise.
     """
-    fallback = generate_section6_draft(
-        raw_question=raw_question,
-        intent=intent,
-        authority_id=authority_id,
-        applicant_name=applicant_name,
-        effective_date=effective_date,
+    fallback = (
+        generate_next_section6_draft(
+            raw_question=raw_question,
+            intent=intent,
+            authority_id=authority_id,
+            current_draft_text=current_draft_text or "",
+            applicant_name=applicant_name,
+            effective_date=effective_date,
+        )
+        if regenerate
+        else generate_section6_draft(
+            raw_question=raw_question,
+            intent=intent,
+            authority_id=authority_id,
+            applicant_name=applicant_name,
+            effective_date=effective_date,
+        )
     )
 
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()

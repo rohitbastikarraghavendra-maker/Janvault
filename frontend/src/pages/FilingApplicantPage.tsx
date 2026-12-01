@@ -30,6 +30,13 @@ export function FilingApplicantPage() {
   } | null>(null);
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState('');
+  const [verifiedState, setVerifiedState] = useState<{
+    id: number;
+    mobile: string;
+    otp: string;
+    verified: boolean;
+  } | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,7 +67,23 @@ export function FilingApplicantPage() {
 
   const updateForm = (patch: Partial<typeof currentForm>) => {
     setFormState({ ...currentForm, ...patch });
+    if (patch.mobile !== undefined && patch.mobile !== currentForm.mobile) {
+      setVerifiedState({
+        id: request.id,
+        mobile: patch.mobile,
+        otp: '',
+        verified: false,
+      });
+    }
   };
+
+  const isOtpVerified =
+    verifiedState && verifiedState.id === request.id
+      ? verifiedState.verified && verifiedState.mobile === currentForm.mobile
+      : Boolean(
+          request.applicant?.otpVerified &&
+            request.applicant.mobile === currentForm.mobile
+        );
 
   const showOtpField = otpSent || Boolean(request.applicant?.otpVerified);
 
@@ -85,17 +108,19 @@ export function FilingApplicantPage() {
     }
     setError(null);
     setOtpSent(true);
+    setOtp('');
+    setVerifiedState({
+      id: request.id,
+      mobile: currentForm.mobile,
+      otp: '',
+      verified: false,
+    });
   };
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleVerifyOtp = async () => {
     const validationError = validateContactFields();
     if (validationError) {
       setError(validationError);
-      return;
-    }
-    if (!showOtpField) {
-      setError('Click "Send demo OTP" first, then enter 123456.');
       return;
     }
     if (!otp.trim()) {
@@ -103,7 +128,7 @@ export function FilingApplicantPage() {
       return;
     }
 
-    setSubmitting(true);
+    setVerifying(true);
     setError(null);
     try {
       await saveApplicant(request.id, {
@@ -113,14 +138,71 @@ export function FilingApplicantPage() {
         otp: otp.trim(),
         isBplExempt: currentForm.isBplExempt,
       });
-      navigate(`/filing/${request.id}/documents`);
+      setVerifiedState({
+        id: request.id,
+        mobile: currentForm.mobile,
+        otp: otp.trim(),
+        verified: true,
+      });
     } catch (err) {
+      setVerifiedState({
+        id: request.id,
+        mobile: currentForm.mobile,
+        otp: otp.trim(),
+        verified: false,
+      });
       setError(
         err instanceof Error ? err.message : 'OTP verification failed.'
       );
     } finally {
-      setSubmitting(false);
+      setVerifying(false);
     }
+  };
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const validationError = validateContactFields();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    if (!isOtpVerified) {
+      setError('Please verify your mobile OTP before proceeding.');
+      return;
+    }
+
+    const needsSync =
+      request.applicant?.name !== currentForm.name.trim() ||
+      request.applicant?.email !== currentForm.email.trim() ||
+      Boolean(request.applicant?.isBplExempt) !== currentForm.isBplExempt;
+
+    if (needsSync) {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const verifiedOtp =
+          verifiedState && verifiedState.id === request.id && verifiedState.otp
+            ? verifiedState.otp
+            : '123456';
+        await saveApplicant(request.id, {
+          name: currentForm.name,
+          email: currentForm.email,
+          mobile: currentForm.mobile,
+          otp: verifiedOtp,
+          isBplExempt: currentForm.isBplExempt,
+        });
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Unable to save applicant details.'
+        );
+        setSubmitting(false);
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    navigate(`/filing/${request.id}/documents`);
   };
 
   return (
@@ -232,7 +314,7 @@ export function FilingApplicantPage() {
                   Mobile OTP verification
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Simulated verification — no SMS is sent.
+                  Simulated verification — verify OTP before continuing.
                 </p>
               </div>
               <button
@@ -245,7 +327,7 @@ export function FilingApplicantPage() {
             </div>
 
             {showOtpField && (
-              <div className="rounded-lg bg-primary-50/70 dark:bg-primary-950/30 border border-primary-200 dark:border-primary-900 p-4 space-y-2.5">
+              <div className="rounded-lg bg-primary-50/70 dark:bg-primary-950/30 border border-primary-200 dark:border-primary-900 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="applicant-otp"
@@ -257,20 +339,51 @@ export function FilingApplicantPage() {
                     Demo code: 123456
                   </span>
                 </div>
-                <input
-                  id="applicant-otp"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="123456"
-                  className="input-base font-mono tracking-widest text-sm tabular-nums"
-                />
-                {request.applicant?.otpVerified && !otp && (
-                  <p className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="applicant-otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setOtp(nextVal);
+                      setError(null);
+                      setVerifiedState({
+                        id: request.id,
+                        mobile: currentForm.mobile,
+                        otp: nextVal,
+                        verified: false,
+                      });
+                    }}
+                    placeholder="123456"
+                    className="input-base font-mono tracking-widest text-sm tabular-nums flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyOtp()}
+                    disabled={verifying || isOtpVerified || !otp.trim()}
+                    className="btn-primary whitespace-nowrap px-4 py-2.5 text-xs gap-1.5"
+                  >
                     <CheckCircle2 size={14} />
-                    Previously verified in this demo session — re-enter 123456 to update.
+                    {verifying
+                      ? 'Verifying...'
+                      : isOtpVerified
+                        ? 'Verified'
+                        : 'Verify OTP'}
+                  </button>
+                </div>
+
+                {isOtpVerified ? (
+                  <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 size={14} />
+                    OTP verified — you can now continue to supporting documents.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Enter <span className="font-mono font-semibold">123456</span> and click <strong>Verify OTP</strong> to unlock the next step.
                   </p>
                 )}
               </div>
@@ -284,10 +397,10 @@ export function FilingApplicantPage() {
             </Link>
             <button
               type="submit"
-              disabled={submitting || !showOtpField}
+              disabled={submitting || !isOtpVerified}
               className="btn-primary gap-1.5"
             >
-              {submitting ? 'Verifying...' : 'Continue to documents'}
+              {submitting ? 'Saving...' : 'Continue to documents'}
               <ArrowRight size={15} />
             </button>
           </div>
@@ -303,7 +416,7 @@ export function FilingApplicantPage() {
             In Demo Mode, mobile verification is simulated locally in your browser. No real SMS or email is dispatched.
           </p>
           <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            Enter <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">123456</span> as the demo OTP to proceed. Any other 6-digit code demonstrates validation failure without advancing.
+            Enter <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">123456</span> and click <strong>Verify OTP</strong> to proceed. Any other code shows a verification error and keeps the next step locked.
           </p>
         </aside>
       </div>

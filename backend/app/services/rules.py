@@ -573,6 +573,7 @@ def generate_section6_draft(
     authority_id: Optional[str],
     applicant_name: str = "Demo Applicant",
     effective_date: Optional[str] = None,
+    variant: int = 0,
 ) -> Dict[str, str]:
     auth = get_authority_by_id(authority_id)
     authority_name = auth["name"] if auth else "The Concerned Public Authority"
@@ -585,35 +586,102 @@ def generate_section6_draft(
     period = intent.get("period") or "the relevant financial year / period"
     scope = intent.get("subject") or raw_question.strip()
     date_label = effective_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    variant_index = variant % 3
 
-    draft_text = f"""To,
+    header = f"""To,
 {officer_title}
 {authority_name},
 {address}.
 
-Subject: RTI Application under the Right to Information Act, 2005
+Subject: RTI Application under the Right to Information Act, 2005"""
 
-I, the undersigned, hereby request the following information under Section 6 of the Right to Information Act, 2005:
-
-1. The total budget sanctioned and actual expenditure incurred by {authority_name} for {scope} during {period}.
-2. The category-wise breakup of such expenditure including: (a) infrastructure and construction, (b) equipment and supplies, (c) salaries and personnel, (d) operational consumables.
-3. The list of institutions/units covered along with unit-wise allocations, approvals/clearances, and disbursement dates.
-4. Copies of utilization certificates, inspection approvals, or audit reports pertaining to {period}.
-
-I am a citizen of India and am enclosing/paying the statutory application fee of Rs. 10/- under the RTI Act, 2005 (or claiming exemption under Section 7(5) as a BPL applicant).
+    footer = f"""I am a citizen of India and am enclosing/paying the statutory application fee of Rs. 10/- under the RTI Act, 2005 (or claiming exemption under Section 7(5) as a BPL applicant).
 
 Please provide the information within the statutory period of 30 days under Section 7(1) of the Act.
 
 Applicant: {applicant_name}
 Date: {date_label}"""
 
+    if variant_index == 1:
+        body = f"""I, the undersigned citizen of India, seek the following official records and certified copies under Section 6(1) and Section 2(j) of the Right to Information Act, 2005:
+
+1. Certified copies of sanction orders, file notings, and budget approvals held by {authority_name} for {scope} covering {period}.
+2. Details of tenders, work orders, vendor/institution allocations, and regulatory clearances approved during {period}.
+3. Itemized statement of funds released, actual expenditure recorded, and unspent balances for the said period.
+4. Copies of compliance reports, audit observations, or inspection records relating to {scope} for {period}."""
+        style_note = "File-noting, sanction order, and certified copy format"
+    elif variant_index == 2:
+        body = f"""Under Section 6 of the Right to Information Act, 2005, kindly furnish point-wise information and record extracts regarding {scope} for {period}:
+
+1. Total sanctioned outlay and year-wise / unit-wise expenditure statement maintained by {authority_name} for {period}.
+2. List of approved institutions, schemes, or procurement items along with corresponding approval dates and reference numbers.
+3. Summary of utilization certificates, performance audits, and quality or regulatory clearance certificates on record.
+4. Name and designation of the First Appellate Authority under Section 19(1) in case an appeal is required."""
+        style_note = "Point-wise summary and record extract format"
+    else:
+        body = f"""I, the undersigned, hereby request the following information under Section 6 of the Right to Information Act, 2005:
+
+1. The total budget sanctioned and actual expenditure incurred by {authority_name} for {scope} during {period}.
+2. The category-wise breakup of such expenditure including: (a) infrastructure and construction, (b) equipment and supplies, (c) salaries and personnel, (d) operational consumables.
+3. The list of institutions/units covered along with unit-wise allocations, approvals/clearances, and disbursement dates.
+4. Copies of utilization certificates, inspection approvals, or audit reports pertaining to {period}."""
+        style_note = "Itemized budget and expenditure breakup format"
+
+    draft_text = f"""{header}
+
+{body}
+
+{footer}"""
+
     pio_short = "SPIO" if auth and auth["level"] == "State" else "CPIO"
     summary = (
-        f"Formal Section 6 RTI application addressed to the {pio_short} at {authority_name} "
-        f"seeking itemized records and expenditure details for {period}."
+        f"Formal Section 6 RTI application ({style_note}) addressed to the {pio_short} at {authority_name} "
+        f"for {period}."
     )
     return {"draftText": draft_text, "draftSummary": summary}
 
+
+def generate_next_section6_draft(
+    raw_question: str,
+    intent: Dict[str, Any],
+    authority_id: Optional[str],
+    current_draft_text: str,
+    applicant_name: str = "Demo Applicant",
+    effective_date: Optional[str] = None,
+) -> Dict[str, str]:
+    for offset in (1, 2, 3):
+        candidate = generate_section6_draft(
+            raw_question=raw_question,
+            intent=intent,
+            authority_id=authority_id,
+            applicant_name=applicant_name,
+            effective_date=effective_date,
+            variant=offset,
+        )
+        if candidate["draftText"] != current_draft_text:
+            return candidate
+    return generate_section6_draft(
+        raw_question=raw_question,
+        intent=intent,
+        authority_id=authority_id,
+        applicant_name=applicant_name,
+        effective_date=effective_date,
+        variant=1,
+    )
+
+
+REQUEST_VERB_TERMS = [
+    "request",
+    "provide",
+    "furnish",
+    "supply",
+    "seek",
+    "seeking",
+    "share",
+    "disclose",
+    "inspect",
+    "inspection",
+]
 
 RECORD_SEEKING_TERMS = [
     "information",
@@ -627,15 +695,238 @@ RECORD_SEEKING_TERMS = [
     "details",
     "approvals",
     "clearances",
+    "documents",
+    "document",
+    "report",
+    "reports",
+    "audit",
+    "logs",
+    "contract",
+    "contracts",
+    "tender",
+    "tenders",
+    "statement",
+    "sanction",
+    "outlay",
+    "notings",
 ]
 
-BARE_DEMAND_TERMS = [
-    "why did you",
-    "please fix immediately",
-    "fix this immediately",
-    "repair immediately",
-    "solve my problem now",
-]
+BARE_DEMAND_RE = re.compile(
+    r"\b(why did you|why are you|please fix|fix this|fix the|fix immediately|repair immediately|"
+    r"solve my problem|solve this problem|complaint against|take action against|refund my|pay compensation)\b",
+    re.IGNORECASE,
+)
+GIBBERISH_RE = re.compile(
+    r"\b(asdf\w*|qwerty\w*|zxcvbn\w*|lorem\s+ipsum|blah+|foobar|test123|random\s+(text|info|information|words|stuff)|gibberish)\b",
+    re.IGNORECASE,
+)
+REPEATED_SPAM_RE = re.compile(r"([^-\s=])\1{8,}")
+ALLOWED_DOTTED_RE = re.compile(
+    r"^(rs\.|dr\.|mr\.|ms\.|mrs\.|shri\.|smt\.|no\.|sec\.|e\.g\.|i\.e\.|etc\.|vs\.|rtionline\.gov\.in|pgportal\.gov\.in|\d+\.\d+)$",
+    re.IGNORECASE,
+)
+ALLOWED_ALPHANUM_RE = re.compile(
+    r"^(\d+(st|nd|rd|th)|covid-?19|rti/\d{4}/\d+|[A-Z]{2,6}-\d{1,5}|[A-Z]\.[A-Z]\.\d+)$",
+    re.IGNORECASE,
+)
+KNOWN_ZERO_VOWEL_ACRONYMS = {
+    "pwd", "ltd", "pvt", "gst", "rbi", "ugc", "iit", "nit", "bpl", "rti", "pio",
+    "faa", "mcd", "ndmc", "dghs", "cdsco", "cpio", "spio", "txt", "pdf", "jpg",
+    "png", "rs", "st", "nd", "rd", "th", "mr", "ms", "dr", "smt", "shri",
+}
+ALLOWED_CONSONANT_CLUSTER_WORDS = {
+    "infrastructure", "construction", "constructions", "district", "districts",
+    "contract", "contracts", "contractor", "contractors", "extract", "extracts",
+    "abstract", "instruct", "instructions", "strength", "strengths", "length",
+    "lengths", "month", "months", "right", "rights", "light", "lights",
+    "streetlight", "streetlights", "through", "brought", "thought", "although",
+    "dispatch", "dispatched", "withheld", "withdraw", "background", "english",
+    "shastri", "transport", "expenditure", "hundred", "electronics", "central",
+    "bengaluru", "maharashtra", "swachh", "panchayat",
+}
+UNLIKELY_BIGRAMS_RE = re.compile(
+    r"(qx|qz|jq|zx|xj|vq|wq|kx|zq|vx|bx|cx|dx|fx|gx|hx|jx|mx|px|sx|wx|^hv|^zv|^qv|^xw|^qk)",
+    re.IGNORECASE,
+)
+
+BOILERPLATE_PREFIXES = (
+    "to,",
+    "the central public information officer",
+    "the state public information officer",
+    "subject:",
+    "i, the undersigned",
+    "under section 6",
+    "i am a citizen of india",
+    "please provide the information",
+    "applicant:",
+    "date:",
+)
+
+POINT_RECORD_TERMS = tuple(
+    RECORD_SEEKING_TERMS
+    + [
+        "allocation",
+        "allocations",
+        "disbursement",
+        "breakup",
+        "institution",
+        "institutions",
+        "unit",
+        "units",
+        "equipment",
+        "supplies",
+        "salaries",
+        "certificate",
+        "certificates",
+        "inspection",
+        "maintenance",
+        "scheme",
+        "schemes",
+        "order",
+        "orders",
+        "work order",
+        "vendor",
+        "balance",
+        "balances",
+        "authority",
+        "appellant",
+        "section 19",
+        "date",
+        "dates",
+        "data",
+        "status",
+        "accounts",
+    ]
+)
+
+
+def _extract_domain_terms(intent: Dict[str, Any], authority_name: str = "") -> List[str]:
+    combined = f"{intent.get('subject', '')} {' '.join(intent.get('tags', []))} {authority_name}".lower()
+    words = re.findall(r"[a-z0-9\u0900-\u097F]{4,}", combined)
+    stop = {
+        "with",
+        "from",
+        "that",
+        "this",
+        "have",
+        "during",
+        "central",
+        "state",
+        "govt",
+        "government",
+        "department",
+        "ministry",
+        "family",
+        "welfare",
+        "public",
+    }
+    return list(dict.fromkeys(w for w in words if w not in stop))
+
+
+def _find_gibberish_token(trimmed: str) -> Optional[str]:
+    for raw_token in trimmed.split():
+        clean = raw_token.strip(",;:\"'`!?")
+        if not clean:
+            continue
+        if (
+            "." in clean
+            and not ALLOWED_DOTTED_RE.match(clean)
+            and not re.match(r"^\d+\.$", clean)
+            and not clean.endswith(".")
+        ):
+            dot_parts = [p for p in clean.split(".") if p]
+            if len(dot_parts) >= 2 and not re.match(r"^(gov|nic|org|com|in|edu)$", dot_parts[-1], re.I):
+                return clean
+
+        for sub in [p for p in re.split(r"[./\\]+", clean) if p]:
+            if re.match(r"^[\u0900-\u097F]+$", sub) or re.match(r"^[\d\-–(),/]+$", sub):
+                continue
+            if re.match(r"^\d+\([a-z0-9]+\)$", sub, re.I):
+                continue
+            stripped = re.sub(r"^\((.+)\)$", r"\1", sub)
+            stripped = re.sub(r"^\[(.+)\]$", r"\1", stripped)
+            if not stripped:
+                continue
+
+            has_letter = bool(re.search(r"[a-zA-Z]", stripped))
+            has_digit = bool(re.search(r"\d", stripped))
+            if has_letter and has_digit:
+                if not ALLOWED_ALPHANUM_RE.match(stripped) and not re.match(r"^\d+\([a-z0-9]+\)$", stripped, re.I):
+                    return stripped
+                continue
+
+            if re.match(r"^[a-zA-Z]+$", stripped):
+                lower = stripped.lower()
+                if len(lower) >= 3 and not re.search(r"[aeiouy]", lower) and lower not in KNOWN_ZERO_VOWEL_ACRONYMS:
+                    return stripped
+                if re.search(r"q(?!u)", lower) and stripped != stripped.upper():
+                    return stripped
+                if (
+                    re.search(r"[bcdfghjklmnpqrstvwxz]{4,}", lower)
+                    and lower not in ALLOWED_CONSONANT_CLUSTER_WORDS
+                    and stripped != stripped.upper()
+                ):
+                    return stripped
+                if len(lower) >= 4 and UNLIKELY_BIGRAMS_RE.search(lower) and stripped != stripped.upper():
+                    return stripped
+    return None
+
+
+def _find_content_integrity_issue(
+    trimmed: str, intent: Dict[str, Any], authority_name: str = ""
+) -> Optional[str]:
+    if REPEATED_SPAM_RE.search(trimmed):
+        return "Draft contains repeated-character spam. Remove non-meaningful characters."
+    if GIBBERISH_RE.search(trimmed):
+        return "Draft contains placeholder or gibberish text. Replace it with clear official record details."
+    bad_token = _find_gibberish_token(trimmed)
+    if bad_token:
+        return f'Unrecognized or garbled text detected ("{bad_token}"). Remove random characters and keep wording clear.'
+
+    lines = [line.strip() for line in trimmed.splitlines() if line.strip()]
+    date_idx = next((i for i, l in enumerate(lines) if re.match(r"^date\s*:", l, re.I)), -1)
+    if date_idx != -1 and date_idx < len(lines) - 1:
+        return "Remove stray text added after the Date closing line."
+
+    for line in lines:
+        if re.match(r"^\d+[.)]\s*", line):
+            body = re.sub(r"^\d+[.)]\s*", "", line).strip()
+            lower_body = body.lower()
+            if len(body) < 15:
+                return f'Point "{line}" is too short or vague. Specify the exact record or period requested.'
+            if not any(term in lower_body for term in POINT_RECORD_TERMS):
+                return f'Point "{line[:48]}..." does not clearly specify an official record, copy, statement, or data item.'
+
+    domain_terms = _extract_domain_terms(intent, authority_name)
+    if domain_terms and not any(t in trimmed.lower() for t in domain_terms):
+        return "Draft text does not reference your subject or Public Authority. Keep the request focused on the target records."
+
+    subject_idx = next((i for i, l in enumerate(lines) if re.match(r"^subject\s*:", l, re.I)), -1)
+    address_lower = authority_name.lower()
+
+    for i, line in enumerate(lines):
+        lower_line = line.lower()
+        if re.match(r"^\d+[.)]\s*", line):
+            continue
+        if any(lower_line.startswith(prefix) for prefix in BOILERPLATE_PREFIXES):
+            continue
+        if subject_idx != -1 and i < subject_idx:
+            continue
+        if address_lower and address_lower in lower_line:
+            continue
+
+        has_record_or_domain = any(t in lower_line for t in POINT_RECORD_TERMS) and any(
+            v in lower_line for v in REQUEST_VERB_TERMS
+        )
+        is_domain_line = (
+            len(line) >= 20
+            and any(t in lower_line for t in POINT_RECORD_TERMS)
+            and any(d in lower_line for d in domain_terms)
+        )
+        if not has_record_or_domain and not is_domain_line:
+            return f'Unrelated or non-record text detected ("{line[:45]}"). Keep every line focused on specific records under Section 6.'
+
+    return None
 
 
 def run_quality_checks(
@@ -646,16 +937,23 @@ def run_quality_checks(
     trimmed = draft_text.strip()
     lower = trimmed.lower()
 
-    authority_exists = bool(selected_authority_id and get_authority_by_id(selected_authority_id))
+    auth = get_authority_by_id(selected_authority_id)
+    authority_exists = bool(selected_authority_id and auth)
     jurisdiction_ok = intent.get("level") in ("Central", "State")
 
+    has_request_verb = any(v in lower for v in REQUEST_VERB_TERMS)
     has_record_term = any(t in lower for t in RECORD_SEEKING_TERMS)
-    has_bare_demand = any(t in lower for t in BARE_DEMAND_TERMS)
-    clearly_asks_info = has_record_term and not has_bare_demand
+    has_bare_demand = bool(BARE_DEMAND_RE.search(trimmed))
+    clearly_asks_info = has_request_verb and has_record_term and not has_bare_demand
 
     has_period = bool(intent.get("period")) or bool(re.search(r"\b20\d{2}(\s*[-–]\s*\d{2,4})?\b", trimmed))
     has_numbered = bool(re.search(r"(^|\n)\s*1\.", trimmed) and re.search(r"(^|\n)\s*2\.", trimmed))
-    specific_enough = len(trimmed) >= 120 and (has_period or has_numbered)
+    integrity_issue = (
+        _find_content_integrity_issue(trimmed, intent, auth["name"] if auth else "")
+        if len(trimmed) >= 120
+        else None
+    )
+    specific_enough = len(trimmed) >= 120 and (has_period or has_numbered) and integrity_issue is None
 
     within_limit = len(trimmed) > 0 and len(draft_text) <= 3000
 
@@ -679,14 +977,14 @@ def run_quality_checks(
             "title": "Clearly asks for information",
             "description": "Requests identifiable records rather than opinions or immediate physical repairs.",
             "passed": clearly_asks_info,
-            "fixHint": None if clearly_asks_info else "Ask for specific records, budgets, copies, or approvals instead of demands or opinions.",
+            "fixHint": None if clearly_asks_info else "Use formal request wording for specific records, budgets, copies, or approvals without repair demands or complaints.",
         },
         {
             "id": "specificity",
             "title": "Specific enough to act on",
-            "description": "Includes clear scope (>= 120 characters) with a timeframe or numbered points.",
+            "description": "Includes clear scope (>= 120 characters), coherent points, and timeframe.",
             "passed": specific_enough,
-            "fixHint": None if specific_enough else "Include a specific year/period or numbered record points (at least 120 characters).",
+            "fixHint": None if specific_enough else (integrity_issue or "Include a specific year/period or numbered record points (at least 120 characters)."),
         },
         {
             "id": "char_limit",

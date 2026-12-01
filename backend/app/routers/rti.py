@@ -223,6 +223,8 @@ def generate_draft_endpoint(
         authority_id=authority_id,
         applicant_name=applicant_name,
         effective_date=_today_iso(),
+        regenerate=payload.regenerate,
+        current_draft_text=record.draft_text,
     )
     checks = run_quality_checks(authority_id, intent, draft["draftText"])
 

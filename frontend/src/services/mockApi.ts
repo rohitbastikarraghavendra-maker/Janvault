@@ -1,7 +1,10 @@
 import { AUTHORITIES } from '../data/authorities';
 import { generateFirstAppealDraft } from '../engine/appealGenerator';
 import { matchAuthorities } from '../engine/authorityMatcher';
-import { generateSection6Draft } from '../engine/draftGenerator';
+import {
+  generateNextSection6Draft,
+  generateSection6Draft,
+} from '../engine/draftGenerator';
 import { analyzeIntent } from '../engine/intentAnalyzer';
 import { runQualityChecks } from '../engine/qualityChecker';
 import { evaluateSuitability } from '../engine/suitabilityEngine';
@@ -366,13 +369,18 @@ export const mockApi: RTIApiClient = {
     const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
     const authorityId = options?.authorityId ?? req.selectedAuthorityId;
 
-    const { draftText, draftSummary } = generateSection6Draft({
+    const draftParams = {
       rawQuestion: req.rawQuestion,
       intent: req.intent,
       authorityId,
       applicantName: req.applicant?.name,
       effectiveDate: formatDemoDisplayDate(effectiveIso),
-    });
+    };
+
+    const { draftText, draftSummary } = options?.regenerate
+      ? generateNextSection6Draft(draftParams, req.draftText)
+      : generateSection6Draft(draftParams);
+
     const qualityChecks = runQualityChecks({
       selectedAuthorityId: authorityId,
       intent: req.intent,

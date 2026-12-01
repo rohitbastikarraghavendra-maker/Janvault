@@ -35,6 +35,7 @@ export function DraftPage() {
 
   const [edited, setEdited] = useState<{ id: number; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [regenerated, setRegenerated] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -103,7 +104,10 @@ export function DraftPage() {
         authorityId: targetRequest.selectedAuthorityId,
         regenerate: true,
       });
+      setEdited(null);
       setDraftText(updated.draftText);
+      setRegenerated(true);
+      window.setTimeout(() => setRegenerated(false), 2000);
     } finally {
       setRegenerating(false);
     }
@@ -171,8 +175,16 @@ export function DraftPage() {
                 disabled={regenerating}
                 className="btn-secondary px-3 py-1.5 text-xs gap-1.5"
               >
-                <RefreshCw size={14} />
-                {regenerating ? 'Regenerating...' : 'Regenerate'}
+                {regenerated ? (
+                  <Check size={14} className="text-emerald-600" />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
+                {regenerating
+                  ? 'Regenerating...'
+                  : regenerated
+                    ? 'Regenerated!'
+                    : 'Regenerate'}
               </button>
             </div>
           </div>
