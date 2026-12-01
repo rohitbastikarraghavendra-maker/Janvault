@@ -1,0 +1,73 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+  }
+}
+
+@layer components {
+  .shell-wide {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+  .shell {
+    @apply max-w-6xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+  .panel {
+    @apply bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl;
+  }
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700 dark:text-primary-400;
+  }
+  .section-title {
+    @apply text-[22px] sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100;
+  }
+  .section-label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400 dark:text-slate-500;
+  }
+  .input-base {
+    @apply w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950
+           px-3.5 py-2.5 text-slate-900 dark:text-slate-100 placeholder:text-slate-400
+           focus:outline-none focus:border-primary-600 focus:ring-4 focus:ring-primary-100
+           dark:focus:ring-primary-900/40 transition;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center rounded-lg bg-primary-700 hover:bg-primary-800
+           text-white text-sm font-semibold px-4 py-2.5 transition-colors
+           disabled:opacity-45 disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center rounded-lg bg-white dark:bg-slate-900
+           border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800
+           text-slate-700 dark:text-slate-200 text-sm font-semibold px-4 py-2.5 transition-colors;
+  }
+}
+
+@keyframes rti-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up {
+  animation: slide-up 0.35s ease-out both;
+}
