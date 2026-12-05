@@ -1,4 +1,5 @@
 import type {
+  AppealCheckItem,
   DemoStoreState,
   InputLanguage,
   QualityCheckItem,
@@ -13,7 +14,8 @@ const API_BASE =
 
 let selectedRequestId: number | null = null;
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+/** @internal Shared with httpResponseApi. */
+export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: {
       'Content-Type': 'application/json',
@@ -189,6 +191,20 @@ export const httpApi: RTIApiClient = {
     return requestJson<RTIRequest>(`/api/rti/${id}/appeal`, {
       method: 'POST',
       body: JSON.stringify({ firstAppealDraft }),
+    });
+  },
+
+  async checkFirstAppeal(id: number, appealText?: string): Promise<AppealCheckItem[]> {
+    return requestJson<AppealCheckItem[]>(`/api/rti/${id}/appeal/check`, {
+      method: 'POST',
+      body: JSON.stringify({ appealText: appealText ?? null }),
+    });
+  },
+
+  async fileFirstAppeal(id: number, confirmed: boolean): Promise<RTIRequest> {
+    return requestJson<RTIRequest>(`/api/rti/${id}/appeal/file`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmed }),
     });
   },
 

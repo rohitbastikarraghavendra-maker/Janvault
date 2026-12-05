@@ -104,16 +104,8 @@ function buildReframeSuggestion(rawQuestion: string, intent: IntentSignals): str
   const lower = rawQuestion.toLowerCase();
   const periodText = intent.period || 'the last three months';
 
-  if (
-    rawQuestion.includes('स्ट्रीट लाइट') ||
-    rawQuestion.includes('ಬೀದಿ ದೀಪ') ||
-    lower.includes('streetlight') ||
-    lower.includes('street light') ||
-    rawQuestion.includes('नगर निगम')
-  ) {
-    return `Provide copies of the ward-wise streetlight maintenance contracts, repair logs, contractor work orders, and expenditure incurred by the Municipal Corporation (Nagar Nigam) during ${
-      intent.language === 'hi' ? 'पिछले तीन महीने (last three months)' : periodText
-    }.`;
+  if (containsTerm(lower, 'streetlight') || containsTerm(lower, 'street light')) {
+    return `Provide copies of the ward-wise streetlight maintenance contracts, repair logs, contractor work orders, and expenditure incurred by the Municipal Corporation (Nagar Nigam) during ${periodText}.`;
   }
 
   return `Provide copies of official inspection reports, maintenance contracts, action-taken logs, and sanctioned budget/expenditure records related to "${intent.subject}" for ${periodText}.`;

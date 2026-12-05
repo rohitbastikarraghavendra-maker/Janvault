@@ -10,6 +10,7 @@ import {
 import { Breadcrumb } from '../components/Breadcrumb';
 import { useRTI } from '../context/RTIContext';
 import { runQualityChecks } from '../engine/qualityChecker';
+import { englishApplicationText } from '../engine/applicationText';
 
 export function QualityCheckPage() {
   const navigate = useNavigate();
@@ -41,7 +42,7 @@ export function QualityCheckPage() {
   const checks = runQualityChecks({
     selectedAuthorityId: targetRequest.selectedAuthorityId,
     intent: targetRequest.intent,
-    draftText: targetRequest.draftText,
+    draftText: englishApplicationText(targetRequest),
   });
   const allPassed = checks.every((c) => c.passed);
 

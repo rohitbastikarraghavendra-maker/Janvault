@@ -1,7 +1,9 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { RTIProvider } from './context/RTIContext';
+import { AppealReviewPage } from './pages/AppealReviewPage';
 import { AuthorityPage } from './pages/AuthorityPage';
+import { CheckReplyPage } from './pages/CheckReplyPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DraftPage } from './pages/DraftPage';
 import { FilingApplicantPage } from './pages/FilingApplicantPage';
@@ -14,6 +16,7 @@ import { HomePage } from './pages/HomePage';
 import { HowItWorksPage } from './pages/HowItWorksPage';
 import { QualityCheckPage } from './pages/QualityCheckPage';
 import { ReadyToFilePage } from './pages/ReadyToFilePage';
+import { ReplyCheckPage } from './pages/ReplyCheckPage';
 import { RequestDetailPage } from './pages/RequestDetailPage';
 import { SuitabilityPage } from './pages/SuitabilityPage';
 
@@ -36,7 +39,10 @@ export function App() {
             <Route path="/filing/:id/payment" element={<FilingPaymentPage />} />
             <Route path="/filing/:id/review" element={<FilingReviewPage />} />
             <Route path="/filing/:id/submit" element={<FilingSubmitPage />} />
+            <Route path="/filing/:id/reply" element={<ReplyCheckPage />} />
+            <Route path="/filing/:id/appeal" element={<AppealReviewPage />} />
             <Route path="/filing/:id" element={<RequestDetailPage />} />
+            <Route path="/check-reply" element={<CheckReplyPage />} />
 
             <Route path="/how-it-works" element={<HowItWorksPage />} />
             <Route path="/help" element={<HelpPage />} />

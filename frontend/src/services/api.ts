@@ -1,11 +1,16 @@
 import type {
+  AppealCheckItem,
   DemoStoreState,
+  ImportFiledRequestInput,
   InputLanguage,
   QualityCheckItem,
+  RecordResponseInput,
   RTIDocument,
   RTIRequest,
 } from '../types/rti';
 import { httpApi } from './httpApi';
+import { httpResponseApi } from './httpResponseApi';
+import { mockResponseApi } from './mockResponseApi';
 import {
   formatDemoDisplayDate,
   getEffectiveDateObj,
@@ -23,6 +28,8 @@ export {
   transcribeAudio,
 } from './languageApi';
 export type { TranscriptionResult } from './languageApi';
+export { extractPdfText, MAX_PDF_BYTES, PdfTextError } from './pdfText';
+export type { ExtractedPdf } from './pdfText';
 
 export interface AnalyzeOptions {
   /** Language the citizen chose; kept as their preferred language for later outputs. */
@@ -101,11 +108,28 @@ export interface RTIApiClient {
   processPayment(id: number, simulateResult: 'SUCCESS' | 'FAILED'): Promise<RTIRequest>;
   submitRequest(id: number, confirmed: boolean): Promise<RTIRequest>;
   saveFirstAppeal(id: number, firstAppealDraft: string): Promise<RTIRequest>;
+  /** Pre-filing review of the First Appeal (the saved draft unless text is given). */
+  checkFirstAppeal(id: number, appealText?: string): Promise<AppealCheckItem[]>;
+  /** Files the saved First Appeal with the First Appellate Authority. */
+  fileFirstAppeal(id: number, confirmed: boolean): Promise<RTIRequest>;
   advanceDemoClock(days: number): Promise<DemoStoreState>;
   runThirtyDayDemo(): Promise<DemoStoreState>;
   resetDemo(): Promise<DemoStoreState>;
 }
 
+/**
+ * The response engine, a separate service from filing: it analyzes a PIO reply to any
+ * filed RTI, including RTIs filed outside the app (/api/responses on the backend).
+ */
+export interface ResponseApiClient {
+  /** Stores the PIO's reply and analyzes it against the application (items 9-11). */
+  recordResponse(id: number, input: RecordResponseInput): Promise<RTIRequest>;
+  /** Adds an RTI filed outside this app so its reply can be analyzed. */
+  importFiledRequest(input: ImportFiledRequestInput): Promise<RTIRequest>;
+}
+
 export const isDemoMode = import.meta.env.VITE_DEMO_MODE !== 'false';
 
 export const rtiApi: RTIApiClient = isDemoMode ? mockApi : httpApi;
+
+export const responseApi: ResponseApiClient = isDemoMode ? mockResponseApi : httpResponseApi;

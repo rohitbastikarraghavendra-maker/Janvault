@@ -435,7 +435,7 @@ describe('Multilingual intake & mixed grievance + RTI requests', () => {
     expect(container.textContent).toContain('MINISTRY / GOVERNMENT');
   });
 
-  it('Kannada mixed request is detected and split without the translation service', async () => {
+  it('Kannada mixed request is translated to English, then split; the Kannada text stays visible', async () => {
     await renderFlow('/');
     await flushUi();
 
@@ -449,11 +449,14 @@ describe('Multilingual intake & mixed grievance + RTI requests', () => {
 
     expect(container.textContent).toContain('MIXED REQUEST · GRIEVANCE + RTI');
     expect(container.textContent).toContain('Language: Kannada');
-    expect(container.textContent).toContain('built-in Kannada keywords');
+    expect(container.textContent).toContain('ENGLISH TRANSLATION · USED FOR ANALYSIS');
+    expect(container.textContent).toContain('ನಮ್ಮ ಬಡಾವಣೆಯಲ್ಲಿ');
+    expect(container.textContent).toContain('Your RTI application is drafted and filed in English.');
 
     const req = (await mockApi.listRequests())[0];
     expect(req.inputLanguage).toBe('kn');
-    expect(req.translationStatus).toBe('unavailable');
+    expect(req.translationStatus).toBe('translated');
+    expect(req.draftText).not.toMatch(/[ಀ-೿]/);
     expect(req.authorityMatch?.recommended.id).toBe('municipal');
   });
 });

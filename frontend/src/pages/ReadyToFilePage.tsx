@@ -5,6 +5,7 @@ import { FilingStepper } from '../components/FilingStepper';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
 import { runQualityChecks } from '../engine/qualityChecker';
+import { englishApplicationText } from '../engine/applicationText';
 
 export function ReadyToFilePage() {
   const navigate = useNavigate();
@@ -36,7 +37,7 @@ export function ReadyToFilePage() {
   const checks = runQualityChecks({
     selectedAuthorityId: targetRequest.selectedAuthorityId,
     intent: targetRequest.intent,
-    draftText: targetRequest.draftText,
+    draftText: englishApplicationText(targetRequest),
   });
   const allPassed = checks.every((c) => c.passed);
 
@@ -92,11 +93,11 @@ export function ReadyToFilePage() {
             <div className="flex items-center justify-between gap-2 mb-2">
               <p className="section-label">REQUEST TEXT</p>
               <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
-                {targetRequest.draftText.length} / 3,000 characters
+                {englishApplicationText(targetRequest).length} / 3,000 characters
               </span>
             </div>
             <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 max-h-80 overflow-y-auto">
-              {targetRequest.draftText}
+              {englishApplicationText(targetRequest)}
             </pre>
           </div>
 

@@ -1,4 +1,5 @@
-from typing import List, Literal, Optional
+from datetime import date
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -138,7 +139,9 @@ class RTIRequestOut(BaseModel):
     applicant: Optional[ApplicantDetailsSchema] = None
     documents: List[RTIDocumentSchema] = Field(default_factory=list)
     payment: Optional[RTIPaymentSchema] = None
-    status: Literal["DRAFT", "READY_TO_FILE", "SUBMITTED", "OVERDUE", "APPEAL_PREPARED"]
+    status: Literal[
+        "DRAFT", "READY_TO_FILE", "SUBMITTED", "OVERDUE", "RESPONSE_RECEIVED", "APPEAL_PREPARED", "APPEAL_FILED"
+    ]
     nextAction: str
     createdAt: str
     filedAt: Optional[str] = None
@@ -147,6 +150,66 @@ class RTIRequestOut(BaseModel):
     firstAppealDraft: Optional[str] = None
     draftLanguage: Optional[InputLanguage] = None
     englishDraftText: Optional[str] = None
+    response: Optional["RTIResponseRecordSchema"] = None
+    appealFiling: Optional["AppealFilingSchema"] = None
+
+
+class RTIResponseRecordSchema(BaseModel):
+    fileName: str
+    receivedOn: str
+    pageCount: Optional[int] = None
+    text: str
+    language: InputLanguage
+    englishText: Optional[str] = None
+    translationStatus: Literal["not_needed", "translated", "unavailable"]
+    # Shape documented in frontend/src/types/rti.ts → ResponseAnalysis
+    analysis: Dict[str, Any]
+    analyzedAt: str
+
+
+# Replies and applications longer than this are almost certainly not a single document.
+MAX_DOCUMENT_TEXT_CHARS = 200_000
+
+
+class AppealFilingSchema(BaseModel):
+    reference: str
+    filedAt: str
+    decisionDueBy: str
+    basis: Literal["deemed_refusal", "reply"]
+
+
+class AppealCheckIn(BaseModel):
+    appealText: Optional[str] = Field(default=None, max_length=20_000)
+
+
+class AppealCheckItemSchema(BaseModel):
+    id: Literal["addressed", "application", "grounds", "relief", "content", "timeliness"]
+    title: str
+    description: str
+    passed: bool
+    blocking: bool
+    fixHint: Optional[str] = None
+
+
+class FileAppealIn(BaseModel):
+    confirmed: bool
+
+
+class RecordResponseIn(BaseModel):
+    fileName: str = Field(default="Pasted reply", max_length=255)
+    receivedOn: date
+    text: str = Field(..., min_length=1, max_length=MAX_DOCUMENT_TEXT_CHARS)
+    pageCount: Optional[int] = Field(default=None, ge=1, le=10_000)
+
+
+class ImportFiledRequestIn(BaseModel):
+    applicationText: str = Field(..., min_length=1, max_length=MAX_DOCUMENT_TEXT_CHARS)
+    filedOn: date
+    registrationNumber: Optional[str] = Field(default=None, max_length=40)
+    fileName: Optional[str] = Field(default=None, max_length=255)
+
+
+RTIRequestOut.model_rebuild()
 
 
 class AnalyzeRequestIn(BaseModel):

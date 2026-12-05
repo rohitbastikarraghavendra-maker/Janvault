@@ -18,6 +18,9 @@ from ..schemas import (
     DraftGenerateIn,
     DraftTranslateIn,
     DraftUpdateIn,
+    AppealCheckIn,
+    AppealCheckItemSchema,
+    FileAppealIn,
     FirstAppealIn,
     PaymentSimulateIn,
     QualityCheckItemSchema,
@@ -27,6 +30,8 @@ from ..schemas import (
 )
 from ..services import sarvam
 from ..services.ai_draft import draft_with_optional_llm
+from ..services.demo_translations import TRANSLATION_UNAVAILABLE_MESSAGE, stored_translation
+from ..services.appeal_checks import appeal_deadline, check_first_appeal
 from ..services.rules import (
     analyze_intent,
     detect_language,
@@ -126,6 +131,8 @@ def _serialize_record(record: RTIRecord) -> RTIRequestOut:
         firstAppealDraft=record.first_appeal_draft,
         draftLanguage=record.draft_language or "en",
         englishDraftText=record.english_draft_text,
+        response=json.loads(record.response_json) if record.response_json else None,
+        appealFiling=json.loads(record.appeal_filing_json) if record.appeal_filing_json else None,
     )
 
 
@@ -135,22 +142,31 @@ def _analysis_text(record: RTIRecord) -> str:
 
 
 def _prepare_english_question(text: str) -> Tuple[Optional[str], str]:
-    """Returns (english_question, translation_status). Never raises: falls back to the rules engine's
-    built-in Hindi / Kannada vocabulary when Sarvam is unavailable."""
+    """Returns (english_question, translation_status). The rules engine reads English only, so a
+    Hindi / Kannada question that cannot be translated is refused with 503 rather than misrouted."""
     source = script_language(text)
     if source == "en":
         return None, "not_needed"
-    if not sarvam.is_configured():
-        return None, "unavailable"
-    try:
-        translated = sarvam.translate(text, source, "en")
-    except (sarvam.SarvamError, sarvam.SarvamNotConfiguredError):
-        return None, "unavailable"
-    return (translated, "translated") if translated else (None, "unavailable")
+    translated: Optional[str] = None
+    if sarvam.is_configured():
+        try:
+            translated = sarvam.translate(text, source, "en").strip() or None
+        except (sarvam.SarvamError, sarvam.SarvamNotConfiguredError):
+            translated = None
+    translated = translated or stored_translation(text)
+    if not translated:
+        raise HTTPException(status_code=503, detail=TRANSLATION_UNAVAILABLE_MESSAGE)
+    return translated, "translated"
 
 
 def _is_english_draft(record: RTIRecord) -> bool:
     return (record.draft_language or "en") == "en"
+
+
+READING_COPY_MESSAGE = (
+    "This is a reading copy of your application. The application is filed in English: "
+    "switch the draft to English to edit it."
+)
 
 
 def _english_draft_source(record: RTIRecord) -> str:
@@ -313,14 +329,14 @@ def update_draft_endpoint(
     rti_id: int, payload: DraftUpdateIn, db: Session = Depends(get_db)
 ) -> RTIRequestOut:
     record = _get_record_or_404(db, rti_id)
+    if not _is_english_draft(record):
+        raise HTTPException(status_code=409, detail=READING_COPY_MESSAGE)
     intent = json.loads(record.intent_json)
     checks = run_quality_checks(record.authority_id, intent, payload.draftText)
     all_passed = all(c["passed"] for c in checks)
 
     record.draft_text = payload.draftText
-    # An edited English draft is its own source; a translated draft keeps its English source.
-    if _is_english_draft(record):
-        record.english_draft_text = None
+    record.english_draft_text = None
     record.quality_checks_json = json.dumps(checks)
     if record.status == "READY_TO_FILE" and not all_passed:
         record.status = "DRAFT"
@@ -349,7 +365,8 @@ def translate_draft_endpoint(
             raise HTTPException(status_code=502, detail="The translation service returned an empty draft.")
 
     intent = json.loads(record.intent_json)
-    checks = run_quality_checks(record.authority_id, intent, draft_text)
+    # Checks always run on the English application, which is what gets filed.
+    checks = run_quality_checks(record.authority_id, intent, english_source)
     all_passed = all(c["passed"] for c in checks)
     record.draft_text = draft_text
     record.draft_language = payload.language
@@ -369,10 +386,14 @@ def validate_draft_endpoint(
 ) -> List[QualityCheckItemSchema]:
     record = _get_record_or_404(db, rti_id)
     intent = json.loads(record.intent_json)
-    text_to_check = payload.draftText if payload.draftText is not None else record.draft_text
+    # The application is checked in English; a Hindi / Kannada draft is only a reading copy.
+    if _is_english_draft(record):
+        text_to_check = payload.draftText if payload.draftText is not None else record.draft_text
+        record.draft_text = text_to_check
+    else:
+        text_to_check = _english_draft_source(record)
     checks = run_quality_checks(record.authority_id, intent, text_to_check)
 
-    record.draft_text = text_to_check
     record.quality_checks_json = json.dumps(checks)
     db.commit()
     return [QualityCheckItemSchema(**c) for c in checks]
@@ -382,7 +403,7 @@ def validate_draft_endpoint(
 def mark_ready_endpoint(rti_id: int, db: Session = Depends(get_db)) -> RTIRequestOut:
     record = _get_record_or_404(db, rti_id)
     intent = json.loads(record.intent_json)
-    checks = run_quality_checks(record.authority_id, intent, record.draft_text)
+    checks = run_quality_checks(record.authority_id, intent, _english_draft_source(record))
     if not all(c["passed"] for c in checks):
         raise HTTPException(
             status_code=400, detail="All five statutory checks must pass before filing."
@@ -546,6 +567,8 @@ def save_appeal_endpoint(
     rti_id: int, payload: FirstAppealIn, db: Session = Depends(get_db)
 ) -> RTIRequestOut:
     record = _get_record_or_404(db, rti_id)
+    if record.appeal_filing_json:
+        raise HTTPException(status_code=409, detail="This First Appeal has already been filed and can no longer be changed.")
     today_iso = _today_iso()
 
     if not payload.firstAppealDraft.strip():
@@ -580,6 +603,74 @@ def save_appeal_endpoint(
             )
         )
 
+    db.commit()
+    db.refresh(record)
+    return _serialize_record(record)
+
+
+def _appeal_checks(record: RTIRecord, appeal_text: str) -> List[dict]:
+    response = json.loads(record.response_json) if record.response_json else None
+    return check_first_appeal(
+        appeal_text,
+        record.registration_number,
+        appeal_deadline(record.due_date, response),
+        _today_iso(),
+    )
+
+
+@router.post("/{rti_id}/appeal/check", response_model=List[AppealCheckItemSchema])
+def check_appeal_endpoint(
+    rti_id: int, payload: AppealCheckIn, db: Session = Depends(get_db)
+) -> List[AppealCheckItemSchema]:
+    """Pre-filing review of the First Appeal (the saved draft unless text is sent)."""
+    record = _get_record_or_404(db, rti_id)
+    text = payload.appealText if payload.appealText is not None else (record.first_appeal_draft or "")
+    return [AppealCheckItemSchema(**c) for c in _appeal_checks(record, text)]
+
+
+@router.post("/{rti_id}/appeal/file", response_model=RTIRequestOut)
+def file_appeal_endpoint(rti_id: int, payload: FileAppealIn, db: Session = Depends(get_db)) -> RTIRequestOut:
+    """Files the saved First Appeal with the First Appellate Authority (simulated)."""
+    record = _get_record_or_404(db, rti_id)
+    if not payload.confirmed:
+        raise HTTPException(status_code=400, detail="Please confirm the appeal before filing it.")
+    if record.appeal_filing_json:
+        raise HTTPException(status_code=409, detail="This First Appeal has already been filed.")
+    if not (record.first_appeal_draft or "").strip():
+        raise HTTPException(status_code=400, detail="Save the First Appeal before filing it.")
+    failed = [c["title"] for c in _appeal_checks(record, record.first_appeal_draft) if c["blocking"] and not c["passed"]]
+    if failed:
+        raise HTTPException(status_code=400, detail="Fix the appeal before filing: " + "; ".join(failed) + ".")
+
+    today_iso = _today_iso()
+    reference = f"FA/{today_iso[:4]}/{record.id:05d}"
+    decision_due = _add_days_iso(today_iso, 30)
+    auth = get_authority_by_id(record.authority_id)
+    faa = auth["faaTitle"] if auth else "the First Appellate Authority"
+    record.appeal_filing_json = json.dumps(
+        {
+            "reference": reference,
+            "filedAt": today_iso,
+            "decisionDueBy": decision_due,
+            "basis": "reply" if record.response_json else "deemed_refusal",
+        }
+    )
+    record.status = "APPEAL_FILED"
+    record.next_action = "Await the First Appellate Authority's decision"
+    db.add(
+        StatusHistory(
+            id=f"appeal-filed-{record.id}-{uuid.uuid4().hex[:6]}",
+            rti_id=record.id,
+            label=f"First Appeal Filed ({reference})",
+            detail=(
+                f"Filed with {faa}. A decision is due within 30 days (by {decision_due}), or 45 days with "
+                "written reasons, under Section 19(6). If there is no decision, a second appeal lies with the "
+                "Information Commission under Section 19(3)."
+            ),
+            kind="success",
+            event_date=today_iso,
+        )
+    )
     db.commit()
     db.refresh(record)
     return _serialize_record(record)

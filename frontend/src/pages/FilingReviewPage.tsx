@@ -5,6 +5,8 @@ import { Breadcrumb } from '../components/Breadcrumb';
 import { FilingStepper } from '../components/FilingStepper';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
+import { englishApplicationText } from '../engine/applicationText';
+import { ReadingCopy } from '../components/ReadingCopy';
 
 export function FilingReviewPage() {
   const { id = '1' } = useParams();
@@ -150,12 +152,13 @@ export function FilingReviewPage() {
           <div className="flex items-center justify-between gap-2 mb-2">
             <p className="section-label">SECTION 6 APPLICATION TEXT</p>
             <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
-              {request.draftText.length} / 3,000 characters
+              {englishApplicationText(request).length} / 3,000 characters
             </span>
           </div>
           <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 max-h-64 overflow-y-auto">
-            {request.draftText}
+            {englishApplicationText(request)}
           </pre>
+          <ReadingCopy request={request} />
         </div>
 
         <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 p-4 cursor-pointer">

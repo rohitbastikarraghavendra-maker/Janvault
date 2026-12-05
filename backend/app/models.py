@@ -50,6 +50,9 @@ class RTIRecord(Base):
     first_appeal_draft: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     draft_language: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     english_draft_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # PIO reply and its analysis (items 9-11), stored as JSON
+    response_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    appeal_filing_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user: Mapped[Optional[User]] = relationship("User", back_populates="rti_records")
     documents: Mapped[List["Document"]] = relationship(

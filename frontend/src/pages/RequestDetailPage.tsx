@@ -1,19 +1,20 @@
 import { useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
-  Check,
   CheckCircle2,
   Clock,
-  Copy,
-  Download,
+  FileSearch,
   FileText,
-  Save,
 } from 'lucide-react';
+import { AppealEditor } from '../components/AppealEditor';
+import { appealFileName, downloadText } from '../components/appealFiles';
 import { Breadcrumb } from '../components/Breadcrumb';
+import { ReadingCopy } from '../components/ReadingCopy';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
+import { englishApplicationText } from '../engine/applicationText';
 import { generateFirstAppealDraft } from '../engine/appealGenerator';
 import { formatDemoDisplayDate } from '../services/api';
 import type { StatusEvent } from '../types/rti';
@@ -42,13 +43,8 @@ function getTimelineDotClasses(kind: StatusEvent['kind']): string {
 
 export function RequestDetailPage() {
   const { id = '1' } = useParams();
-  const {
-    requests,
-    effectiveDateIso,
-    effectiveDateLabel,
-    loading,
-    saveFirstAppeal,
-  } = useRTI();
+  const navigate = useNavigate();
+  const { requests, effectiveDateIso, effectiveDateLabel, loading, saveFirstAppeal } = useRTI();
 
   const request = requests.find((r) => r.id === Number(id)) ?? null;
 
@@ -59,6 +55,7 @@ export function RequestDetailPage() {
   const [copied, setCopied] = useState(false);
   const [savingAppeal, setSavingAppeal] = useState(false);
   const [appealSaved, setAppealSaved] = useState(false);
+  const [appealError, setAppealError] = useState<string | null>(null);
 
   if (loading) {
     return (
@@ -83,14 +80,14 @@ export function RequestDetailPage() {
   const isOverdueOrAppeal =
     request.status === 'OVERDUE' || request.status === 'APPEAL_PREPARED';
 
-  const defaultAppealText =
-    request.firstAppealDraft ??
-    generateFirstAppealDraft(request, effectiveDateLabel);
+  const response = request.response;
+  const analysis = response?.analysis;
+  const appealFiling = request.appealFiling;
 
   const appealText =
     editedAppeal && editedAppeal.id === request.id
       ? editedAppeal.text
-      : defaultAppealText;
+      : (request.firstAppealDraft ?? generateFirstAppealDraft(request, effectiveDateLabel));
 
   const setAppealText = (text: string) => {
     setEditedAppeal({ id: request.id, text });
@@ -113,31 +110,24 @@ export function RequestDetailPage() {
     window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownloadAppeal = () => {
-    const slug = (request.registrationNumber ?? `request-${request.id}`).replace(
-      /\//g,
-      '-'
-    );
-    const blob = new Blob([appealText], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `first-appeal-${slug}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleSaveAppeal = async () => {
-    if (savingAppeal) return;
+  const saveAppeal = async (): Promise<boolean> => {
+    if (savingAppeal) return false;
     setSavingAppeal(true);
+    setAppealError(null);
     try {
       await saveFirstAppeal(request.id, appealText);
       setAppealSaved(true);
+      return true;
+    } catch (err) {
+      setAppealError(err instanceof Error ? err.message : 'The appeal could not be saved.');
+      return false;
     } finally {
       setSavingAppeal(false);
     }
+  };
+
+  const handleSendAppeal = async () => {
+    if (await saveAppeal()) navigate(`/filing/${request.id}/appeal`);
   };
 
   return (
@@ -167,7 +157,7 @@ export function RequestDetailPage() {
               className={
                 isOverdueOrAppeal
                   ? 'inline-flex items-center rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-300'
-                  : request.status === 'SUBMITTED'
+                  : request.status === 'SUBMITTED' || request.status === 'APPEAL_FILED'
                     ? 'inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300'
                     : 'inline-flex items-center rounded-md border border-primary-200 dark:border-primary-800 bg-primary-50 dark:bg-primary-950/50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-300'
               }
@@ -184,7 +174,23 @@ export function RequestDetailPage() {
       </div>
 
       {/* 30-day statutory deadline countdown banner */}
-      {request.filedAt && request.dueDate ? (
+      {response ? (
+        <div className="panel p-5 border-l-4 border-l-primary-700 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <FileSearch size={20} className="text-primary-700 dark:text-primary-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="section-label">PIO REPLY RECEIVED · {formatDemoDisplayDate(response.receivedOn)}</p>
+              <p className="mt-1 text-base font-bold text-slate-900 dark:text-slate-100">
+                {analysis?.summary}
+              </p>
+            </div>
+          </div>
+          <Link to={`/filing/${request.id}/reply`} className="btn-secondary text-xs gap-1.5">
+            <FileSearch size={14} />
+            Check reply
+          </Link>
+        </div>
+      ) : request.filedAt && request.dueDate ? (
         <div
           className={
             daysRemaining !== null && daysRemaining < 0
@@ -272,87 +278,84 @@ export function RequestDetailPage() {
 
             <div className="px-6 pb-6 pt-3 border-t border-slate-200 dark:border-slate-800">
               <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
-                {request.draftText}
+                {englishApplicationText(request)}
               </pre>
+              <ReadingCopy request={request} />
             </div>
           </details>
 
-          {/* Section 19(1) First Appeal Generator (when OVERDUE or APPEAL_PREPARED) */}
-          {isOverdueOrAppeal && (
-            <div className="panel p-6 space-y-4 border-l-4 border-l-red-600">
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <p className="eyebrow text-red-600 dark:text-red-400">
-                    REMEDY UNLOCKED · SECTION 19(1)
-                  </p>
-                  <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
-                    First Appeal Draft
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    Addressed to {authority?.faaTitle ?? 'First Appellate Authority'} requesting free disclosure under Section 7(6).
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyAppeal()}
-                    className="btn-secondary px-3 py-1.5 text-xs gap-1.5"
-                  >
-                    {copied ? (
-                      <Check size={14} className="text-emerald-600" />
-                    ) : (
-                      <Copy size={14} />
-                    )}
-                    {copied ? 'Copied!' : 'Copy'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadAppeal}
-                    className="btn-secondary px-3 py-1.5 text-xs gap-1.5"
-                  >
-                    <Download size={14} />
-                    Download .txt
-                  </button>
-                </div>
-              </div>
-
+          {/* The reply checker is a separate page, available for every filed RTI */}
+          {request.filedAt && !response && (
+            <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <label htmlFor="first-appeal-textarea" className="sr-only">
-                  Section 19(1) First Appeal Draft
-                </label>
-                <textarea
-                  id="first-appeal-textarea"
-                  rows={15}
-                  value={appealText}
-                  onChange={(e) => setAppealText(e.target.value)}
-                  className="input-base font-mono text-xs sm:text-sm leading-relaxed min-h-[320px] resize-y"
-                />
+                <p className="section-label">RECEIVED A REPLY FROM THE PIO?</p>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                  Upload it in the reply checker to see which of your questions were answered.
+                </p>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                {appealSaved || request.status === 'APPEAL_PREPARED' ? (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 size={15} />
-                    First Appeal saved locally
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Edit the appeal text if needed, then save or download.
-                  </span>
-                )}
-
-                <button
-                  type="button"
-                  disabled={savingAppeal || !appealText.trim()}
-                  onClick={() => void handleSaveAppeal()}
-                  className="btn-primary gap-1.5"
-                >
-                  <Save size={15} />
-                  {savingAppeal ? 'Saving...' : 'Save First Appeal'}
-                </button>
-              </div>
+              <Link to={`/filing/${request.id}/reply`} className="btn-primary text-xs gap-1.5">
+                <FileSearch size={14} />
+                Check the PIO&apos;s reply
+              </Link>
             </div>
+          )}
+
+          {/* First Appeal filed */}
+          {appealFiling && (
+            <div className="panel p-5 border-l-4 border-l-emerald-600 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 size={20} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="section-label">FIRST APPEAL FILED</p>
+                  <p className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    <span className="font-mono">{appealFiling.reference}</span> · filed{' '}
+                    {formatDemoDisplayDate(appealFiling.filedAt)} · decision due by{' '}
+                    {formatDemoDisplayDate(appealFiling.decisionDueBy)}
+                  </p>
+                </div>
+              </div>
+              <Link to={`/filing/${request.id}/appeal`} className="btn-secondary text-xs">
+                View filed appeal
+              </Link>
+            </div>
+          )}
+
+          {/* Section 19(1) First Appeal for a deemed refusal (no reply by the due date) */}
+          {isOverdueOrAppeal && !response && !appealFiling && (
+            <AppealEditor
+              eyebrow="REMEDY UNLOCKED · SECTION 19(1)"
+              eyebrowClassName="text-red-600 dark:text-red-400"
+              accentClassName="border-l-red-600"
+              title="First Appeal Draft"
+              subtitle={`Addressed to ${authority?.faaTitle ?? 'First Appellate Authority'} requesting free disclosure under Section 7(6).`}
+              text={appealText}
+              onChange={setAppealText}
+              copied={copied}
+              onCopy={() => void handleCopyAppeal()}
+              onDownload={() => downloadText(appealFileName(request), appealText)}
+              saving={savingAppeal}
+              saved={appealSaved || request.status === 'APPEAL_PREPARED'}
+              onSave={() => void saveAppeal()}
+              onSend={() => void handleSendAppeal()}
+            />
+          )}
+
+          {/* Appeal prepared from a reply: continue in the reply checker */}
+          {response && request.status === 'APPEAL_PREPARED' && (
+            <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                A First Appeal based on the PIO&apos;s reply is saved but not filed yet.
+              </p>
+              <Link to={`/filing/${request.id}/appeal`} className="btn-primary text-xs">
+                Review and file the appeal
+              </Link>
+            </div>
+          )}
+
+          {appealError && (
+            <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">
+              {appealError}
+            </p>
           )}
         </div>
 

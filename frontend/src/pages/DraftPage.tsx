@@ -15,6 +15,7 @@ import {
 import { Breadcrumb } from '../components/Breadcrumb';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
+import { englishApplicationText } from '../engine/applicationText';
 import { suggestDocuments } from '../engine/documentAdvisor';
 import { reviewDraftContent, runQualityChecks } from '../engine/qualityChecker';
 import { LANGUAGE_LABELS, LANGUAGE_NAMES_EN } from '../services/api';
@@ -82,24 +83,27 @@ export function DraftPage() {
 
   const draftLanguage: InputLanguage = targetRequest.draftLanguage ?? 'en';
   const preferredLanguage = targetRequest.inputLanguage ?? 'en';
+  // A Hindi / Kannada draft is a reading copy: the application is checked and filed in English.
+  const isReadingCopy = draftLanguage !== 'en';
+  const englishText = isReadingCopy ? englishApplicationText(targetRequest) : draftText;
   const hasUnsavedEdits =
     edited !== null && edited.id === targetRequest.id && edited.text !== targetRequest.draftText;
-  const documentSuggestions = suggestDocuments({ ...targetRequest, draftText });
+  const documentSuggestions = suggestDocuments({ ...targetRequest, draftText: englishText });
 
   const authority = getAuthorityById(targetRequest.selectedAuthorityId);
   const liveChecks = runQualityChecks({
     selectedAuthorityId: targetRequest.selectedAuthorityId,
     intent: targetRequest.intent,
-    draftText,
+    draftText: englishText,
   });
   const previewChecks = liveChecks.filter((c) => c.id !== 'jurisdiction');
-  const charCount = draftText.length;
+  const charCount = englishText.length;
   const overLimit = charCount > 3000;
 
   const handleCopy = async () => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(draftText);
+        await navigator.clipboard.writeText(englishText);
       }
     } catch {
       // Ignore clipboard failures in headless/restricted environments
@@ -109,7 +113,7 @@ export function DraftPage() {
   };
 
   const handleDownload = () => {
-    const blob = new Blob([draftText], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([englishText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -161,9 +165,9 @@ export function DraftPage() {
     setSaving(true);
     setContentError(null);
     try {
-      // Save edits either way, so nothing typed is lost.
-      await updateDraftText(targetRequest.id, draftText);
-      const review = reviewDraftContent(draftText);
+      // Save English edits either way, so nothing typed is lost. A reading copy is not edited.
+      if (!isReadingCopy) await updateDraftText(targetRequest.id, draftText);
+      const review = reviewDraftContent(englishText);
       const problems: string[] = [];
       if (review.offensiveTerms.length > 0) {
         problems.push(
@@ -284,19 +288,14 @@ export function DraftPage() {
             </div>
             {preferredLanguage !== 'en' && draftLanguage === 'en' && (
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                You wrote in {LANGUAGE_NAMES_EN[preferredLanguage]} — choose {LANGUAGE_LABELS[preferredLanguage]} to translate this draft.
+                You wrote in {LANGUAGE_NAMES_EN[preferredLanguage]} — choose {LANGUAGE_LABELS[preferredLanguage]} to read this draft in {LANGUAGE_NAMES_EN[preferredLanguage]}.
               </span>
             )}
           </div>
 
-          {draftLanguage !== 'en' && (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Translated from the English draft. Your edits in {LANGUAGE_NAMES_EN[draftLanguage]} are saved; switching language translates the English draft again.
-            </p>
-          )}
-          {draftLanguage === 'kn' && authority?.level === 'Central' && (
-            <p className="text-xs rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 text-amber-800 dark:text-amber-300">
-              rtionline.gov.in accepts applications in English or Hindi only. For a Central authority, file in English or Hindi.
+          {isReadingCopy && (
+            <p className="text-xs rounded-lg bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 px-3 py-2 text-primary-800 dark:text-primary-200">
+              Reading copy in {LANGUAGE_NAMES_EN[draftLanguage]}. Your application is filed in English: switch to English to edit it. Copy, Download and the quality checks use the English application.
             </p>
           )}
 
@@ -318,12 +317,18 @@ export function DraftPage() {
               rows={16}
               lang={draftLanguage}
               value={draftText}
+              readOnly={isReadingCopy}
+              aria-readonly={isReadingCopy}
               onChange={(e) => setDraftText(e.target.value)}
-              className="input-base font-mono text-xs sm:text-sm leading-relaxed min-h-[340px] resize-y"
+              className={`input-base font-mono text-xs sm:text-sm leading-relaxed min-h-[340px] resize-y${
+                isReadingCopy ? ' bg-slate-50 dark:bg-slate-950' : ''
+              }`}
             />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-slate-500 dark:text-slate-400">
-                rtionline.gov.in allows up to 3,000 characters.
+                {isReadingCopy
+                  ? 'English application: rtionline.gov.in allows up to 3,000 characters.'
+                  : 'rtionline.gov.in allows up to 3,000 characters.'}
               </span>
               <span
                 className={

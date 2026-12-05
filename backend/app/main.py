@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine, ensure_schema
 from .routers.language import router as language_router
+from .routers.responses import router as responses_router
 from .routers.rti import router as rti_router
 
 Base.metadata.create_all(bind=engine)
@@ -30,6 +31,7 @@ app.add_middleware(
 )
 
 app.include_router(rti_router)
+app.include_router(responses_router)
 app.include_router(language_router)
 
 

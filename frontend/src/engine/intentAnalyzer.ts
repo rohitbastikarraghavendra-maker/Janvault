@@ -5,6 +5,7 @@ import {
   RTI_RECORD_MARKERS,
 } from './signals';
 import { containsTerm, matchedTerms, WORD_FORM_SUFFIXES } from './textMatch';
+import { AUTHORITIES, GENERIC_TOPIC, TOPIC_RULES } from '../data/registry.generated';
 
 const DEVANAGARI_RE = /[ऀ-ॿ]/;
 const KANNADA_RE = /[ಀ-೿]/;
@@ -15,7 +16,7 @@ const YEAR_RE = /\b(202[0-9])\b/;
 const STATE_PATTERNS: { state: string; patterns: string[] }[] = [
   {
     state: 'Karnataka',
-    patterns: ['karnataka', 'bengaluru', 'bangalore', 'mysuru', 'mysore', 'bbmp', 'bescom', 'ಕರ್ನಾಟಕ', 'ಬೆಂಗಳೂರು', 'ಮೈಸೂರು'],
+    patterns: ['karnataka', 'bengaluru', 'bangalore', 'mysuru', 'mysore', 'bbmp', 'bescom'],
   },
   { state: 'Maharashtra', patterns: ['maharashtra', 'mumbai', 'pune', 'nagpur'] },
   { state: 'Tamil Nadu', patterns: ['tamil nadu', 'chennai', 'madurai'] },
@@ -32,7 +33,6 @@ const STATE_LOCAL_TERMS = [
   'district hospital',
   'taluk hospital',
   'nagar nigam',
-  'नगर निगम',
   'municipality',
   'municipal',
   'ward',
@@ -42,27 +42,47 @@ const STATE_LOCAL_TERMS = [
   'state health',
   'street light',
   'streetlight',
-  'स्ट्रीट लाइट',
   'ration',
   'police',
   'electricity',
   'land record',
   'tahsildar',
-  'राशन',
-  'पुलिस',
-  'बिजली',
-  'ಪಾಲಿಕೆ',
-  'ಬೀದಿ ದೀಪ',
-  'ಪಂಚಾಯಿತಿ',
-  'ವಾರ್ಡ್',
-  'ಪಡಿತರ',
-  'ಪೊಲೀಸ್',
-  'ವಿದ್ಯುತ್',
-  'ಪಹಣಿ',
-  'ತಹಶೀಲ್ದಾರ್',
+  'tehsildar',
+  'state government',
+  'gram panchayat',
+  'taluk',
+  'village',
+  'district collector',
+  'deputy commissioner',
+  'rto',
+  'anganwadi',
+  'government school',
+  'state public service commission',
+  'kpsc',
+  'lokayukta',
+  'high court',
+  'district court',
+  'sub registrar',
+  'bbmp',
+  'bescom',
 ];
 
 const CENTRAL_TERMS = [
+  'government of india',
+  'union government',
+  'upsc',
+  'aadhaar',
+  'uidai',
+  'irctc',
+  'rbi',
+  'irdai',
+  'fssai',
+  'cbi',
+  'ncrb',
+  'cag',
+  'india post',
+  'post office',
+  'passport',
   'ministry',
   'central government',
   'central govt',
@@ -83,31 +103,6 @@ const CENTRAL_TERMS = [
   'epf',
   'pf claim',
   'provident fund',
-  'ಕೇಂದ್ರ ಸರ್ಕಾರ',
-  'केंद्र सरकार',
-];
-
-interface TopicRule {
-  tag: string;
-  terms: string[];
-}
-
-/** First matching rule wins, so order from most to least specific. */
-const TOPIC_RULES: TopicRule[] = [
-  { tag: 'Health', terms: ['health', 'hospital', 'medical', 'ಆಸ್ಪತ್ರೆ', 'अस्पताल'] },
-  {
-    tag: 'Civic infrastructure',
-    terms: ['streetlight', 'street light', 'स्ट्रीट लाइट', 'नगर निगम', 'municipal', 'ward', 'bbmp', 'ಬೀದಿ ದೀಪ', 'ಪಾಲಿಕೆ'],
-  },
-  { tag: 'Public distribution', terms: ['ration', 'pds', 'fair price shop', 'राशन', 'ಪಡಿತರ'] },
-  { tag: 'Police', terms: ['police', 'fir', 'पुलिस', 'ಪೊಲೀಸ್'] },
-  { tag: 'Electricity', terms: ['electricity', 'power cut', 'transformer', 'बिजली', 'ವಿದ್ಯುತ್'] },
-  { tag: 'Land records', terms: ['land record', 'khata', 'mutation', 'survey number', 'ಪಹಣಿ', 'खसरा'] },
-  { tag: 'Provident fund', terms: ['provident fund', 'epf', 'epfo', 'uan'] },
-  { tag: 'Railways', terms: ['railway', 'train'] },
-  { tag: 'Roads & Highways', terms: ['highway', 'road', 'pwd', 'ರಸ್ತೆ'] },
-  { tag: 'Education', terms: ['education', 'ugc', 'cbse', 'school', 'ಶಾಲೆ'] },
-  { tag: 'Finance', terms: ['finance', 'gst', 'tax'] },
 ];
 
 export function detectLanguage(text: string): 'en' | 'hi' | 'kn' | 'mixed' {
@@ -131,12 +126,6 @@ export function extractPeriod(text: string): string | undefined {
   const lower = text.toLowerCase();
   if (lower.includes('last three months') || lower.includes('last 3 months')) {
     return 'last three months';
-  }
-  if (text.includes('पिछले तीन महीने')) {
-    return 'पिछले तीन महीने';
-  }
-  if (text.includes('ಕಳೆದ ಮೂರು ತಿಂಗಳ')) {
-    return 'ಕಳೆದ ಮೂರು ತಿಂಗಳು';
   }
   if (lower.includes('past year') || lower.includes('last year')) {
     return 'past year';
@@ -214,6 +203,33 @@ export function deriveScope(text: string): string {
   return scope.charAt(0).toUpperCase() + scope.slice(1);
 }
 
+export interface RankedTopic {
+  tag: string;
+  score: number;
+  terms: string[];
+}
+
+/**
+ * Topics whose terms appear in the text, best first (keep in sync with rules.py → rank_topics).
+ * Each matched term scores its word count, so "old age pension" (Social welfare) outweighs
+ * "pension" (Provident fund). Ties keep TOPIC_RULES order. The generic governance topic only
+ * counts when nothing more specific matches.
+ */
+export function rankTopics(lower: string): RankedTopic[] {
+  const ranked = TOPIC_RULES.map((rule, order) => {
+    const terms = Array.from(new Set(rule.terms)).filter((term) => containsTerm(lower, term));
+    const score = terms.reduce((sum, term) => sum + term.split(/\s+/).length, 0);
+    return { tag: rule.tag, score, terms, order };
+  })
+    .filter((r) => r.terms.length > 0)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .map(({ tag, score, terms }) => ({ tag, score, terms }));
+  return [
+    ...ranked.filter((r) => r.tag !== GENERIC_TOPIC),
+    ...ranked.filter((r) => r.tag === GENERIC_TOPIC),
+  ];
+}
+
 export function analyzeIntent(rawQuestion: string): IntentSignals {
   const trimmed = rawQuestion.trim();
   const lower = trimmed.toLowerCase();
@@ -233,6 +249,25 @@ export function analyzeIntent(rawQuestion: string): IntentSignals {
     level = 'State';
   }
 
+  const topics = rankTopics(lower);
+  if (topics.length > 0) {
+    // Some subjects are handled at one level only (railways, defence → Central; RTO → State),
+    // wherever the citizen lives, so a city name does not make a railway question a State one.
+    const levels = new Set(
+      AUTHORITIES.filter((a) => a.topics.includes(topics[0].tag)).map((a) => a.level)
+    );
+    if (levels.size === 1) level = [...levels][0];
+  } else {
+    // No topic matched: authorities outside the topic list (passports → MEA) set the level
+    // the same way when their own keywords match.
+    const levels = new Set(
+      AUTHORITIES.filter(
+        (a) => a.topics.length === 0 && a.keywords.some((k) => containsTerm(lower, k))
+      ).map((a) => a.level)
+    );
+    if (levels.size === 1) level = [...levels][0];
+  }
+
   const signals = countSignals(lower);
   const isActionOrRepairRequest =
     signals.grievance.length > 0 && signals.grievance.length >= signals.record.length;
@@ -241,10 +276,9 @@ export function analyzeIntent(rawQuestion: string): IntentSignals {
   if (level === 'Central') tags.push('Central govt');
   if (level === 'State') tags.push(stateName ? `State govt · ${stateName}` : 'State govt');
 
-  const topic = TOPIC_RULES.find((rule) => rule.terms.some((term) => containsTerm(lower, term)));
-  if (topic) tags.push(topic.tag);
+  if (topics.length > 0) tags.push(topics[0].tag);
 
-  if (containsTerm(lower, 'spend', WORD_FORM_SUFFIXES) || lower.includes('expenditure') || lower.includes('budget') || trimmed.includes('ವೆಚ್ಚ') || trimmed.includes('खर्च')) {
+  if (containsTerm(lower, 'spend', WORD_FORM_SUFFIXES) || lower.includes('expenditure') || lower.includes('budget')) {
     tags.push('Expenditure');
   }
   if (lower.includes('procurement') || containsTerm(lower, 'tender')) {
@@ -267,12 +301,7 @@ export function analyzeIntent(rawQuestion: string): IntentSignals {
     subject = 'Medical device procurement, expenditure, and regulatory clearances';
   } else if (stateName === 'Karnataka' && lower.includes('hospital')) {
     subject = 'Karnataka district hospital budget allocation and expenditure';
-  } else if (
-    trimmed.includes('स्ट्रीट लाइट') ||
-    trimmed.includes('ಬೀದಿ ದೀಪ') ||
-    lower.includes('streetlight') ||
-    lower.includes('street light')
-  ) {
+  } else if (lower.includes('streetlight') || lower.includes('street light')) {
     subject = 'Municipal streetlight maintenance, repair logs, and expenditure';
   } else {
     subject = deriveScope(trimmed);

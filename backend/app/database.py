@@ -29,6 +29,8 @@ _ADDED_COLUMNS = {
         "translation_status": "VARCHAR(20)",
         "draft_language": "VARCHAR(8)",
         "english_draft_text": "TEXT",
+        "response_json": "TEXT",
+        "appeal_filing_json": "TEXT",
     },
     "documents": {
         "purpose": "VARCHAR(64)",

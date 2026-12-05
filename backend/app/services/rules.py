@@ -4,282 +4,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-# Keep in sync with frontend/src/data/authorities.ts.
-# Keywords match on whole words (with simple plurals); place names belong in STATE_PATTERNS.
-AUTHORITIES: List[Dict[str, Any]] = [
-    {
-        "id": "mohfw",
-        "name": "Ministry of Health and Family Welfare",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Health and Family Welfare, Government of India",
-        "department": "Department of Health and Family Welfare",
-        "pioTitle": "Central Public Information Officer (CPIO)",
-        "pioAddress": "Nirman Bhawan, Maulana Azad Road, New Delhi - 110011",
-        "faaTitle": "First Appellate Authority & Joint Secretary, Ministry of Health and Family Welfare",
-        "description": "Apex Central ministry for national health policy, Union health budgets, AIIMS, and Central Government hospitals.",
-        "keywords": [
-            "ministry of health",
-            "government hospital",
-            "central hospital",
-            "aiims",
-            "health expenditure",
-            "health budget",
-        ],
-    },
-    {
-        "id": "cdsco",
-        "name": "Central Drugs Standard Control Organisation (CDSCO)",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Health and Family Welfare, Government of India",
-        "department": "Office of the Drugs Controller General (India), CDSCO",
-        "pioTitle": "Central Public Information Officer (CPIO), CDSCO",
-        "pioAddress": "FDA Bhawan, Kotla Road, New Delhi - 110002",
-        "faaTitle": "First Appellate Authority & Drugs Controller General (India), CDSCO",
-        "description": "National regulatory authority for pharmaceuticals, clinical trials, and medical device approvals and clearances.",
-        "keywords": [
-            "medical device",
-            "regulatory clearance",
-            "drug approval",
-            "cdsco",
-            "pharma",
-            "import license",
-            "approvals",
-        ],
-    },
-    {
-        "id": "dghs",
-        "name": "Directorate General of Health Services (DGHS)",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Health and Family Welfare, Government of India",
-        "department": "Directorate General of Health Services",
-        "pioTitle": "Central Public Information Officer (CPIO), DGHS",
-        "pioAddress": "Nirman Bhawan, New Delhi - 110011",
-        "faaTitle": "First Appellate Authority & Additional Director General, DGHS",
-        "description": "Technical arm of MoHFW handling central hospital administration, equipment procurement tenders, and medical supplies.",
-        "keywords": [
-            "procurement",
-            "medical devices",
-            "tender",
-            "central government hospitals",
-            "equipment",
-        ],
-    },
-    {
-        "id": "ka-health",
-        "name": "Karnataka Department of Health and Family Welfare",
-        "level": "State",
-        "stateName": "Karnataka",
-        "ministry": "Government of Karnataka",
-        "department": "Department of Health and Family Welfare Services",
-        "pioTitle": "State Public Information Officer (SPIO)",
-        "pioAddress": "Arogya Soudha, 1st Cross, Magadi Road, Bengaluru - 560023",
-        "faaTitle": "First Appellate Authority & Commissioner, Department of Health and Family Welfare, Karnataka",
-        "description": "State authority overseeing Karnataka district and taluk hospitals, state health budgets, and public health facilities.",
-        "keywords": [
-            "district hospital",
-            "taluk hospital",
-            "state health",
-            "health and family welfare",
-            "primary health centre",
-            "ಆಸ್ಪತ್ರೆ",
-        ],
-    },
-    {
-        "id": "municipal",
-        "name": "Municipal Corporation / Urban Local Body (Nagar Nigam)",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Urban Development Department",
-        "department": "Municipal Corporation / Urban Local Body — Ward Engineering & Electrical Division",
-        "pioTitle": "State Public Information Officer (SPIO), Municipal Engineering & Lighting",
-        "pioAddress": "Municipal Corporation Headquarters, Civic Centre (Jurisdictional ULB)",
-        "faaTitle": "First Appellate Authority & Deputy Municipal Commissioner",
-        "description": "Urban local body responsible for civic infrastructure, street lighting, local roads, sanitation, and municipal water supply.",
-        "keywords": [
-            "streetlight",
-            "street light",
-            "स्ट्रीट लाइट",
-            "नगर निगम",
-            "road",
-            "pothole",
-            "garbage",
-            "municipal",
-            "ward",
-            "drainage",
-            "sanitation",
-            "bbmp",
-            "ಬೀದಿ ದೀಪ",
-            "ಪಾಲಿಕೆ",
-            "ರಸ್ತೆ",
-            "ಕಸ",
-        ],
-    },
-    {
-        "id": "railways",
-        "name": "Ministry of Railways",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Railways, Government of India",
-        "department": "Railway Board / Zonal Railway",
-        "pioTitle": "Central Public Information Officer (CPIO), Railway Board",
-        "pioAddress": "Rail Bhawan, Raisina Road, New Delhi - 110001",
-        "faaTitle": "First Appellate Authority & Executive Director, Railway Board",
-        "description": "Central ministry governing Indian Railways operations, railway stations, safety audits, ticketing/IRCTC, and rail projects.",
-        "keywords": ["railway", "train", "railway station", "irctc", "rail budget", "locomotive"],
-    },
-    {
-        "id": "morth",
-        "name": "Ministry of Road Transport and Highways (MoRTH / NHAI)",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Road Transport and Highways, Government of India",
-        "department": "National Highways Authority of India (NHAI)",
-        "pioTitle": "Central Public Information Officer (CPIO), MoRTH / NHAI",
-        "pioAddress": "Transport Bhawan, 1 Parliament Street, New Delhi - 110001",
-        "faaTitle": "First Appellate Authority & Chief Engineer / CGM, MoRTH / NHAI",
-        "description": "Central authority overseeing National Highways, expressways, NHAI toll plazas, and highway construction tenders.",
-        "keywords": ["national highway", "nhai", "expressway", "toll plaza", "highway tender"],
-    },
-    {
-        "id": "education",
-        "name": "Ministry of Education",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Education, Government of India",
-        "department": "Department of Higher Education / Department of School Education & Literacy",
-        "pioTitle": "Central Public Information Officer (CPIO), Department of Higher Education",
-        "pioAddress": "Shastri Bhawan, Dr. Rajendra Prasad Road, New Delhi - 110001",
-        "faaTitle": "First Appellate Authority & Joint Secretary, Ministry of Education",
-        "description": "Central ministry responsible for central universities, UGC, CBSE, NCERT, IITs/NITs, and national scholarships.",
-        "keywords": ["education", "ugc", "cbse", "scholarship", "central university", "iit", "nit"],
-    },
-    {
-        "id": "finance",
-        "name": "Ministry of Finance",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Finance, Government of India",
-        "department": "Department of Expenditure / Department of Revenue",
-        "pioTitle": "Central Public Information Officer (CPIO), Department of Expenditure",
-        "pioAddress": "North Block, Central Secretariat, New Delhi - 110001",
-        "faaTitle": "First Appellate Authority & Joint Secretary, Ministry of Finance",
-        "description": "Central ministry overseeing the Union Budget, GST collections, direct and indirect taxes, customs, and public sector banking policy.",
-        "keywords": ["finance", "gst", "income tax", "union budget", "treasury", "customs"],
-    },
-    {
-        "id": "state-pwd",
-        "name": "State Public Works Department (PWD)",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Government",
-        "department": "Public Works Department",
-        "pioTitle": "State Public Information Officer (SPIO), Public Works Department",
-        "pioAddress": "State PWD Secretariat / Chief Engineer Office (Jurisdictional State)",
-        "faaTitle": "First Appellate Authority & Chief Engineer, State Public Works Department",
-        "description": "State department handling state highways, district roads, government buildings, bridges, and state civil works tenders.",
-        "keywords": ["pwd", "state highway", "bridge", "public works", "road contract"],
-    },
-    {
-        "id": "state-food",
-        "name": "State Department of Food, Civil Supplies and Consumer Affairs",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Government",
-        "department": "Department of Food, Civil Supplies and Consumer Affairs",
-        "pioTitle": "State Public Information Officer (SPIO), Food & Civil Supplies",
-        "pioAddress": "Office of the Commissioner, Food & Civil Supplies (Jurisdictional State)",
-        "faaTitle": "First Appellate Authority & Joint Commissioner, Food & Civil Supplies",
-        "description": "State department issuing ration cards and running the Public Distribution System (PDS) and fair price shops.",
-        "keywords": [
-            "ration",
-            "ration card",
-            "pds",
-            "public distribution",
-            "fair price shop",
-            "food grain",
-            "civil supplies",
-            "राशन",
-            "ಪಡಿತರ",
-        ],
-    },
-    {
-        "id": "state-police",
-        "name": "State Home Department (Police)",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Government",
-        "department": "Home Department — Office of the Superintendent / Commissioner of Police",
-        "pioTitle": "State Public Information Officer (SPIO), District Police Office",
-        "pioAddress": "Office of the Superintendent of Police / Commissioner of Police (Jurisdictional District)",
-        "faaTitle": "First Appellate Authority & Deputy Inspector General of Police",
-        "description": "State police administration: FIR records, police station registers, investigation status, and police expenditure.",
-        "keywords": ["police", "police station", "fir", "investigation", "chargesheet", "पुलिस", "ಪೊಲೀಸ್"],
-    },
-    {
-        "id": "state-electricity",
-        "name": "State Electricity Distribution Company (DISCOM)",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Energy Department",
-        "department": "Electricity Supply Company (DISCOM) — Divisional Office",
-        "pioTitle": "State Public Information Officer (SPIO), DISCOM Divisional Office",
-        "pioAddress": "Executive Engineer, O&M Division (Jurisdictional DISCOM)",
-        "faaTitle": "First Appellate Authority & Superintending Engineer, DISCOM",
-        "description": "State power distribution company handling electricity connections, billing, transformers, and outage records.",
-        "keywords": [
-            "electricity",
-            "power cut",
-            "power supply",
-            "transformer",
-            "electricity bill",
-            "discom",
-            "bescom",
-            "बिजली",
-            "ವಿದ್ಯುತ್",
-        ],
-    },
-    {
-        "id": "state-revenue",
-        "name": "State Revenue Department (Land Records)",
-        "level": "State",
-        "stateName": None,
-        "ministry": "State Government",
-        "department": "Revenue Department — Tahsildar / Survey Settlement & Land Records",
-        "pioTitle": "State Public Information Officer (SPIO), Taluk Office",
-        "pioAddress": "Office of the Tahsildar (Jurisdictional Taluk)",
-        "faaTitle": "First Appellate Authority & Assistant Commissioner, Revenue Sub-Division",
-        "description": "State revenue administration for land records, mutation, survey numbers, khata, and land acquisition.",
-        "keywords": [
-            "land record",
-            "mutation",
-            "survey number",
-            "khata",
-            "patta",
-            "tahsildar",
-            "land acquisition",
-            "encroachment",
-            "ಪಹಣಿ",
-            "ಭೂ ದಾಖಲೆ",
-            "खसरा",
-        ],
-    },
-    {
-        "id": "epfo",
-        "name": "Employees' Provident Fund Organisation (EPFO)",
-        "level": "Central",
-        "stateName": None,
-        "ministry": "Ministry of Labour and Employment, Government of India",
-        "department": "Employees' Provident Fund Organisation — Regional Office",
-        "pioTitle": "Central Public Information Officer (CPIO), EPFO Regional Office",
-        "pioAddress": "Bhavishya Nidhi Bhawan, 14 Bhikaiji Cama Place, New Delhi - 110066",
-        "faaTitle": "First Appellate Authority & Regional Provident Fund Commissioner-I",
-        "description": "Central body administering provident fund (EPF), employee pension (EPS), UAN accounts, and claim settlements.",
-        "keywords": ["provident fund", "epf", "epfo", "pf", "uan", "eps pension", "pf claim"],
-    },
-]
+from .registry import AUTHORITIES, GENERIC_TOPIC, TOPIC_RULES, UNIDENTIFIED_AUTHORITY_ID
 
 # ---------------------------------------------------------------------------
 # Term matching (keep in sync with frontend/src/engine/textMatch.ts)
@@ -321,7 +46,7 @@ YEAR_RE = re.compile(r"\b(202[0-9])\b")
 STATE_PATTERNS = [
     (
         "Karnataka",
-        ["karnataka", "bengaluru", "bangalore", "mysuru", "mysore", "bbmp", "bescom", "ಕರ್ನಾಟಕ", "ಬೆಂಗಳೂರು", "ಮೈಸೂರು"],
+        ["karnataka", "bengaluru", "bangalore", "mysuru", "mysore", "bbmp", "bescom"],
     ),
     ("Maharashtra", ["maharashtra", "mumbai", "pune", "nagpur"]),
     ("Tamil Nadu", ["tamil nadu", "chennai", "madurai"]),
@@ -338,7 +63,6 @@ STATE_LOCAL_TERMS = [
     "district hospital",
     "taluk hospital",
     "nagar nigam",
-    "नगर निगम",
     "municipality",
     "municipal",
     "ward",
@@ -348,27 +72,47 @@ STATE_LOCAL_TERMS = [
     "state health",
     "street light",
     "streetlight",
-    "स्ट्रीट लाइट",
     "ration",
     "police",
     "electricity",
     "land record",
     "tahsildar",
-    "राशन",
-    "पुलिस",
-    "बिजली",
-    "ಪಾಲಿಕೆ",
-    "ಬೀದಿ ದೀಪ",
-    "ಪಂಚಾಯಿತಿ",
-    "ವಾರ್ಡ್",
-    "ಪಡಿತರ",
-    "ಪೊಲೀಸ್",
-    "ವಿದ್ಯುತ್",
-    "ಪಹಣಿ",
-    "ತಹಶೀಲ್ದಾರ್",
+    "tehsildar",
+    "state government",
+    "gram panchayat",
+    "taluk",
+    "village",
+    "district collector",
+    "deputy commissioner",
+    "rto",
+    "anganwadi",
+    "government school",
+    "state public service commission",
+    "kpsc",
+    "lokayukta",
+    "high court",
+    "district court",
+    "sub registrar",
+    "bbmp",
+    "bescom",
 ]
 
 CENTRAL_TERMS = [
+    "government of india",
+    "union government",
+    "upsc",
+    "aadhaar",
+    "uidai",
+    "irctc",
+    "rbi",
+    "irdai",
+    "fssai",
+    "cbi",
+    "ncrb",
+    "cag",
+    "india post",
+    "post office",
+    "passport",
     "ministry",
     "central government",
     "central govt",
@@ -389,8 +133,6 @@ CENTRAL_TERMS = [
     "epf",
     "pf claim",
     "provident fund",
-    "ಕೇಂದ್ರ ಸರ್ಕಾರ",
-    "केंद्र सरकार",
 ]
 
 GRIEVANCE_MARKERS = [
@@ -408,20 +150,6 @@ GRIEVANCE_MARKERS = [
     "action against",
     "resolve",
     "get it done",
-    "खराब",
-    "ठीक नहीं",
-    "शिकायत",
-    "समाधान",
-    "करवा सकता",
-    "टूटी",
-    "मरम्मत",
-    "ಕೆಟ್ಟು",
-    "ಹಾಳಾಗ",
-    "ದುರಸ್ತಿ",
-    "ದೂರು",
-    "ಸರಿಪಡಿಸ",
-    "ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ",
-    "ಬಗೆಹರಿಸ",
 ]
 
 RECORD_PHRASES_WITH_GRIEVANCE_WORDS = [
@@ -485,22 +213,6 @@ RTI_RECORD_MARKERS = [
     "toll",
     "file noting",
     "work order",
-    "जानकारी",
-    "विवरण",
-    "रिकॉर्ड",
-    "बजट",
-    "खर्च",
-    "सूची",
-    "ಮಾಹಿತಿ",
-    "ಬಜೆಟ್",
-    "ವೆಚ್ಚ",
-    "ದಾಖಲೆ",
-    "ವಿವರ",
-    "ಪಟ್ಟಿ",
-    "ಅನುದಾನ",
-    "ಎಷ್ಟು",
-    "ಪ್ರತಿಗಳ",
-    "ಒದಗಿಸಿ",
 ]
 
 PUBLIC_DOMAIN_MARKERS = [
@@ -534,29 +246,6 @@ PUBLIC_DOMAIN_MARKERS = [
     "cbse",
     "gst",
     "tax",
-    "सरकार",
-    "विभाग",
-    "ಸರ್ಕಾರ",
-    "ಇಲಾಖೆ",
-    "ಪಾಲಿಕೆ",
-]
-
-# First matching rule wins, so order from most to least specific.
-TOPIC_RULES = [
-    ("Health", ["health", "hospital", "medical", "ಆಸ್ಪತ್ರೆ", "अस्पताल"]),
-    (
-        "Civic infrastructure",
-        ["streetlight", "street light", "स्ट्रीट लाइट", "नगर निगम", "municipal", "ward", "bbmp", "ಬೀದಿ ದೀಪ", "ಪಾಲಿಕೆ"],
-    ),
-    ("Public distribution", ["ration", "pds", "fair price shop", "राशन", "ಪಡಿತರ"]),
-    ("Police", ["police", "fir", "पुलिस", "ಪೊಲೀಸ್"]),
-    ("Electricity", ["electricity", "power cut", "transformer", "बिजली", "ವಿದ್ಯುತ್"]),
-    ("Land records", ["land record", "khata", "mutation", "survey number", "ಪಹಣಿ", "खसरा"]),
-    ("Provident fund", ["provident fund", "epf", "epfo", "uan"]),
-    ("Railways", ["railway", "train"]),
-    ("Roads & Highways", ["highway", "road", "pwd", "ರಸ್ತೆ"]),
-    ("Education", ["education", "ugc", "cbse", "school", "ಶಾಲೆ"]),
-    ("Finance", ["finance", "gst", "tax"]),
 ]
 
 SUITABILITY_NONSENSE_RE = re.compile(
@@ -609,10 +298,6 @@ def extract_period(text: str) -> Optional[str]:
     lower = text.lower()
     if "last three months" in lower or "last 3 months" in lower:
         return "last three months"
-    if "पिछले तीन महीने" in text:
-        return "पिछले तीन महीने"
-    if "ಕಳೆದ ಮೂರು ತಿಂಗಳ" in text:
-        return "ಕಳೆದ ಮೂರು ತಿಂಗಳು"
     if "past year" in lower or "last year" in lower:
         return "past year"
     return None
@@ -740,6 +425,24 @@ def offensive_language_message(terms: List[str]) -> str:
     )
 
 
+def rank_topics(lower: str) -> List[Dict[str, Any]]:
+    """Topics whose terms appear in the text, best first (keep in sync with intentAnalyzer.ts → rankTopics).
+
+    Each matched term scores its word count, so "old age pension" (Social welfare) outweighs
+    "pension" (Provident fund). Ties keep TOPIC_RULES order. The generic governance topic only
+    counts when nothing more specific matches.
+    """
+    ranked: List[Dict[str, Any]] = []
+    for order, (tag, terms) in enumerate(TOPIC_RULES):
+        hits = [t for t in dict.fromkeys(terms) if contains_term(lower, t)]
+        if hits:
+            score = sum(len(t.split()) for t in hits)
+            ranked.append({"tag": tag, "score": score, "terms": hits, "order": order})
+    ranked.sort(key=lambda r: (-r["score"], r["order"]))
+    specific = [r for r in ranked if r["tag"] != GENERIC_TOPIC]
+    return specific + [r for r in ranked if r["tag"] == GENERIC_TOPIC]
+
+
 def analyze_intent(raw_question: str) -> Dict[str, Any]:
     trimmed = raw_question.strip()
     lower = trimmed.lower()
@@ -758,6 +461,24 @@ def analyze_intent(raw_question: str) -> Dict[str, Any]:
     elif has_state_local:
         level = "State"
 
+    topics = rank_topics(lower)
+    if topics:
+        # Some subjects are handled at one level only (railways, defence → Central; RTO → State),
+        # wherever the citizen lives, so a city name does not make a railway question a State one.
+        levels = {a["level"] for a in AUTHORITIES if topics[0]["tag"] in a["topics"]}
+        if len(levels) == 1:
+            level = levels.pop()
+    else:
+        # No topic matched: authorities outside the topic list (passports → MEA) set the level
+        # the same way when their own keywords match.
+        levels = {
+            a["level"]
+            for a in AUTHORITIES
+            if not a["topics"] and any(contains_term(lower, k) for k in a["keywords"])
+        }
+        if len(levels) == 1:
+            level = levels.pop()
+
     signals = count_signals(lower)
     is_action = len(signals["grievance"]) > 0 and len(signals["grievance"]) >= len(signals["record"])
 
@@ -767,18 +488,10 @@ def analyze_intent(raw_question: str) -> Dict[str, Any]:
     elif level == "State":
         tags.append(f"State govt · {state_name}" if state_name else "State govt")
 
-    for tag, terms in TOPIC_RULES:
-        if any(contains_term(lower, t) for t in terms):
-            tags.append(tag)
-            break
+    if topics:
+        tags.append(topics[0]["tag"])
 
-    if (
-        contains_term(lower, "spend", WORD_FORM_SUFFIXES)
-        or "expenditure" in lower
-        or "budget" in lower
-        or "ವೆಚ್ಚ" in trimmed
-        or "खर्च" in trimmed
-    ):
+    if contains_term(lower, "spend", WORD_FORM_SUFFIXES) or "expenditure" in lower or "budget" in lower:
         tags.append("Expenditure")
     if "procurement" in lower or contains_term(lower, "tender"):
         tags.append("Procurement")
@@ -794,7 +507,7 @@ def analyze_intent(raw_question: str) -> Dict[str, Any]:
         subject = "Medical device procurement, expenditure, and regulatory clearances"
     elif state_name == "Karnataka" and "hospital" in lower:
         subject = "Karnataka district hospital budget allocation and expenditure"
-    elif any(t in trimmed or t in lower for t in ("स्ट्रीट लाइट", "ಬೀದಿ ದೀಪ", "streetlight", "street light")):
+    elif "streetlight" in lower or "street light" in lower:
         subject = "Municipal streetlight maintenance, repair logs, and expenditure"
     else:
         subject = derive_scope(trimmed)
@@ -892,11 +605,11 @@ def _portal_name_for(contact: Dict[str, Any]) -> str:
 def _build_reframe(text: str, intent: Dict[str, Any]) -> str:
     lower = text.lower()
     period_text = intent.get("period") or "the last three months"
-    if any(t in text or t in lower for t in ("स्ट्रीट लाइट", "ಬೀದಿ ದೀಪ", "streetlight", "street light", "नगर निगम")):
+    if any(contains_term(lower, t) for t in ("streetlight", "street light")):
         return (
             "Provide copies of the ward-wise streetlight maintenance contracts, repair logs, "
             "contractor work orders, and expenditure incurred by the Municipal Corporation (Nagar Nigam) "
-            f"during {'पिछले तीन महीने (last three months)' if intent.get('language') == 'hi' else period_text}."
+            f"during {period_text}."
         )
     return (
         f'Provide copies of official inspection reports, maintenance contracts, action-taken logs, '
@@ -1035,26 +748,47 @@ def _is_calibrated_union_health(raw_question: str, authority_id: str, intent: Di
 
 
 def match_authorities(raw_question: str, intent: Dict[str, Any]) -> Dict[str, Any]:
+    """Routes a request to the authorities linked to its topic (keep in sync with authorityMatcher.ts).
+
+    An authority scores only when its topic or one of its own keywords matches, so a request
+    nobody recognises is reported as unidentified instead of defaulting to the first ministry.
+    """
     haystack = f"{raw_question} {intent['subject']}".lower()
+    topics = rank_topics(haystack)
+    primary_topic = topics[0]["tag"] if topics else None
+    related_topics = {t["tag"] for t in topics[1:]}
+    level = intent.get("level")
+    state = (intent.get("stateName") or "").lower()
 
     scored: List[Dict[str, Any]] = []
     for auth in AUTHORITIES:
-        level_matched = intent.get("level") != "Unknown" and auth["level"] == intent.get("level")
+        if auth["id"] == UNIDENTIFIED_AUTHORITY_ID:
+            continue
+        # A state-specific authority (e.g. Karnataka Health) only serves its own state.
+        if auth.get("stateName") and auth["stateName"].lower() != state:
+            continue
         matched_keywords = [kw for kw in auth["keywords"] if contains_term(haystack, kw)]
-        # State-specific authorities earn the state bonus only when the topic also matches.
-        state_matched = bool(
-            matched_keywords
-            and intent.get("stateName")
-            and auth.get("stateName")
-            and intent["stateName"].lower() == auth["stateName"].lower()
+        topic_match = (
+            "primary"
+            if primary_topic in auth["topics"]
+            else "related" if related_topics.intersection(auth["topics"]) else None
         )
+        if not auth["topics"] and matched_keywords:
+            topic_match = "primary"  # a service outside the topic list, named directly (e.g. passports)
+        if not topic_match and not matched_keywords:
+            continue
+        level_matched = level != "Unknown" and auth["level"] == level
+        state_matched = bool(auth.get("stateName"))
 
-        raw_score = 0
-        if level_matched:
+        raw_score = len(matched_keywords) * 20
+        if topic_match == "primary":
             raw_score += 40
-        if state_matched:
+        elif topic_match == "related":
+            raw_score += 20
+        if level_matched:
             raw_score += 25
-        raw_score += len(matched_keywords) * 15
+        if state_matched:
+            raw_score += 15
 
         score = (
             92
@@ -1066,10 +800,23 @@ def match_authorities(raw_question: str, intent: Dict[str, Any]) -> Dict[str, An
                 "record": auth,
                 "score": score,
                 "matched_keywords": matched_keywords,
+                "topic_match": topic_match,
                 "level_matched": level_matched,
                 "state_matched": state_matched,
             }
         )
+
+    # The citizen's own state department replaces the generic state one for the same subject.
+    own_state_topics = {
+        t for item in scored if item["state_matched"] for t in item["record"]["topics"]
+    }
+    scored = [
+        item
+        for item in scored
+        if item["state_matched"]
+        or item["record"]["level"] != "State"
+        or not own_state_topics.intersection(item["record"]["topics"])
+    ]
 
     def sort_key(item: Dict[str, Any]) -> tuple:
         tie_pref = 1 if item["record"]["id"] == "dghs" else 0
@@ -1084,15 +831,17 @@ def match_authorities(raw_question: str, intent: Dict[str, Any]) -> Dict[str, An
             parts.append(f"{rec['level']} jurisdiction match")
         if item["state_matched"] and rec.get("stateName"):
             parts.append(f"{rec['stateName']} state authority match")
+        if item["topic_match"] == "primary" and primary_topic:
+            parts.append(f"Handles {primary_topic.lower()}")
         if item["matched_keywords"]:
             parts.append(f"Matched keywords: {', '.join(item['matched_keywords'])}")
-        else:
-            parts.append("General subject-matter fallback")
+        elif item["topic_match"] != "primary":
+            parts.append("Related subject")
 
         return {
             "id": rec["id"],
             "name": rec["name"],
-            "level": rec["level"],
+            "level": item.get("level_override") or rec["level"],
             "stateName": rec.get("stateName"),
             "pioTitle": rec["pioTitle"],
             "pioAddress": rec["pioAddress"],
@@ -1105,13 +854,41 @@ def match_authorities(raw_question: str, intent: Dict[str, Any]) -> Dict[str, An
             "rationale": " · ".join(parts),
         }
 
+    if not scored:
+        unidentified = get_authority_by_id(UNIDENTIFIED_AUTHORITY_ID)
+        candidate = to_candidate(
+            {
+                "record": unidentified,
+                "score": 40,
+                "matched_keywords": [],
+                "topic_match": None,
+                "level_matched": False,
+                "state_matched": False,
+                "level_override": "Central" if level == "Central" else "State",
+            }
+        )
+        candidate["rationale"] = "No department matched the words in your question"
+        return {
+            "recommended": candidate,
+            "alternatives": [],
+            "clarifyingQuestion": None,
+            "whyThisAuthority": (
+                "We could not tell which department holds these records. Name the department, office, "
+                "or scheme in your question (for example \"Gram Panchayat\", \"RTO\" or \"Ministry of Railways\") "
+                "and analyse it again, or edit the draft to address the right Public Information Officer."
+            ),
+        }
+
     top = scored[0]
     recommended = to_candidate(top)
 
+    # Genuine alternatives matched their own keywords. When the top match rests on the topic
+    # alone, the other authorities for that topic are just as plausible, so show them too.
+    top_is_topic_only = not top["matched_keywords"]
     alt_scored = [
         item
         for item in scored[1:]
-        if len(item["matched_keywords"]) > 0
+        if (item["matched_keywords"] or (top_is_topic_only and item["topic_match"] == "primary"))
         and (top["score"] - item["score"] <= 25 or item["score"] >= 70)
     ][:3]
     alternatives = [to_candidate(item) for item in alt_scored]
@@ -1141,12 +918,18 @@ def match_authorities(raw_question: str, intent: Dict[str, Any]) -> Dict[str, An
             ],
         }
 
-    why_this = (
-        f"{recommended['name']} matched {len(top['matched_keywords'])} domain indicator(s) "
-        f"({', '.join(top['matched_keywords'])}) under {recommended['level']} jurisdiction."
-        if top["matched_keywords"]
-        else f"{recommended['name']} is suggested based on {recommended['level']} jurisdiction alignment."
-    )
+    if top["matched_keywords"]:
+        why_this = (
+            f"{recommended['name']} matched {len(top['matched_keywords'])} domain indicator(s) "
+            f"({', '.join(top['matched_keywords'])}) under {recommended['level']} jurisdiction."
+        )
+    elif top["topic_match"] == "primary" and primary_topic:
+        why_this = (
+            f"Your question is about {primary_topic.lower()}, which {recommended['name']} handles "
+            f"under {recommended['level']} jurisdiction."
+        )
+    else:
+        why_this = f"{recommended['name']} is suggested based on {recommended['level']} jurisdiction alignment."
 
     return {
         "recommended": recommended,
@@ -1515,7 +1298,7 @@ GIBBERISH_RE = re.compile(
 )
 REPEATED_SPAM_RE = re.compile(r"([^-\s=])\1{8,}")
 ALLOWED_DOTTED_RE = re.compile(
-    r"^(rs\.|dr\.|mr\.|ms\.|mrs\.|shri\.|smt\.|no\.|sec\.|e\.g\.|i\.e\.|etc\.|vs\.|rtionline\.gov\.in|pgportal\.gov\.in|\d+\.\d+)$",
+    r"^(rs\.|dr\.|mr\.|ms\.|mrs\.|shri\.|smt\.|no\.|sec\.|e\.g\.|i\.e\.|etc\.|vs\.|rtionline\.gov\.in|pgportal\.gov\.in|\d+(?:\.\d+)+)$",
     re.IGNORECASE,
 )
 ALLOWED_ALPHANUM_RE = re.compile(
@@ -1669,6 +1452,8 @@ def _find_gibberish_token(trimmed: str) -> Optional[str]:
                 continue
             stripped = re.sub(r"^\((.+)\)$", r"\1", sub)
             stripped = re.sub(r"^\[(.+)\]$", r"\1", stripped)
+            # Number-word compounds ("30-day", "5-year") are checked by their word part only.
+            stripped = re.sub(r"^\d+[-–]([a-zA-Z]+)$", r"\1", stripped)
             if not stripped:
                 continue
 
@@ -1767,7 +1552,8 @@ def run_quality_checks(
     lower = trimmed.lower()
 
     auth = get_authority_by_id(selected_authority_id)
-    authority_exists = bool(selected_authority_id and auth)
+    # "Department not identified yet" is a placeholder, not an authority to file with.
+    authority_exists = bool(selected_authority_id and auth and auth["id"] != UNIDENTIFIED_AUTHORITY_ID)
     jurisdiction_ok = intent.get("level") in ("Central", "State")
 
     indic = is_indic_script_text(trimmed)
@@ -1807,7 +1593,13 @@ def run_quality_checks(
             "title": "Authority identified",
             "description": "Targets a specific Central or State Public Authority in the registry.",
             "passed": authority_exists,
-            "fixHint": None if authority_exists else "Select a matching Public Authority before proceeding to filing.",
+            "fixHint": None
+            if authority_exists
+            else (
+                "We could not identify the department. Name the department or office in your question and analyze it again."
+                if auth and auth["id"] == UNIDENTIFIED_AUTHORITY_ID
+                else "Select a matching Public Authority before proceeding to filing."
+            ),
         },
         {
             "id": "jurisdiction",

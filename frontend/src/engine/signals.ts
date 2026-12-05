@@ -1,11 +1,10 @@
 /**
- * Shared English / Hindi / Kannada signal vocabularies for the rules engine.
- * Keep in sync with backend/app/services/rules.py.
+ * Signal vocabularies for the rules engine (English only: Hindi and Kannada questions
+ * are translated to English before analysis). Keep in sync with backend/app/services/rules.py.
  */
 
 /** Phrases that ask the government to *do* something (fix, act) rather than disclose records. */
 export const GRIEVANCE_MARKERS: readonly string[] = [
-  // English
   'broken',
   'not working',
   'not functioning',
@@ -20,22 +19,6 @@ export const GRIEVANCE_MARKERS: readonly string[] = [
   'action against',
   'resolve',
   'get it done',
-  // Hindi
-  'खराब',
-  'ठीक नहीं',
-  'शिकायत',
-  'समाधान',
-  'करवा सकता',
-  'टूटी',
-  'मरम्मत',
-  // Kannada
-  'ಕೆಟ್ಟು',
-  'ಹಾಳಾಗ',
-  'ದುರಸ್ತಿ',
-  'ದೂರು',
-  'ಸರಿಪಡಿಸ',
-  'ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ',
-  'ಬಗೆಹರಿಸ',
 ];
 
 /**
@@ -55,7 +38,6 @@ export const RECORD_PHRASES_WITH_GRIEVANCE_WORDS: readonly string[] = [
 
 /** Phrases that ask for existing official records, figures, or documents. */
 export const RTI_RECORD_MARKERS: readonly string[] = [
-  // English
   'how much',
   'how many',
   'spend',
@@ -105,24 +87,6 @@ export const RTI_RECORD_MARKERS: readonly string[] = [
   'toll',
   'file noting',
   'work order',
-  // Hindi
-  'जानकारी',
-  'विवरण',
-  'रिकॉर्ड',
-  'बजट',
-  'खर्च',
-  'सूची',
-  // Kannada
-  'ಮಾಹಿತಿ',
-  'ಬಜೆಟ್',
-  'ವೆಚ್ಚ',
-  'ದಾಖಲೆ',
-  'ವಿವರ',
-  'ಪಟ್ಟಿ',
-  'ಅನುದಾನ',
-  'ಎಷ್ಟು',
-  'ಪ್ರತಿಗಳ',
-  'ಒದಗಿಸಿ',
 ];
 
 /** Words that tie a request to a public body even without an explicit record ask. */
@@ -157,9 +121,4 @@ export const PUBLIC_DOMAIN_MARKERS: readonly string[] = [
   'cbse',
   'gst',
   'tax',
-  'सरकार',
-  'विभाग',
-  'ಸರ್ಕಾರ',
-  'ಇಲಾಖೆ',
-  'ಪಾಲಿಕೆ',
 ];

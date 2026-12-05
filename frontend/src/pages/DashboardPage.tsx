@@ -5,13 +5,15 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  FileSearch,
+  FileText,
   Plus,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { useRTI } from '../context/RTIContext';
-import { getAuthorityById } from '../data/authorities';
+import { AUTHORITIES, getAuthorityById } from '../data/authorities';
 import type { RequestStatus, RTIRequest } from '../types/rti';
 
 function getStatusBadgeClasses(status: RequestStatus): string {
@@ -22,6 +24,10 @@ function getStatusBadgeClasses(status: RequestStatus): string {
       return 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300';
     case 'OVERDUE':
       return 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300';
+    case 'RESPONSE_RECEIVED':
+      return 'bg-primary-50 dark:bg-primary-950/60 border-primary-300 dark:border-primary-700 text-primary-800 dark:text-primary-200';
+    case 'APPEAL_FILED':
+      return 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
     case 'APPEAL_PREPARED':
       return 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300';
     case 'DRAFT':
@@ -36,6 +42,10 @@ function getStatusLabel(status: RequestStatus): string {
       return 'READY TO FILE';
     case 'APPEAL_PREPARED':
       return 'APPEAL PREPARED';
+    case 'RESPONSE_RECEIVED':
+      return 'REPLY RECEIVED';
+    case 'APPEAL_FILED':
+      return 'APPEAL FILED';
     default:
       return status;
   }
@@ -60,7 +70,9 @@ export function DashboardPage() {
     (r) =>
       r.status === 'SUBMITTED' ||
       r.status === 'OVERDUE' ||
-      r.status === 'APPEAL_PREPARED'
+      r.status === 'RESPONSE_RECEIVED' ||
+      r.status === 'APPEAL_PREPARED' ||
+      r.status === 'APPEAL_FILED'
   ).length;
 
   const readyRequest = requests.find((r) => r.status === 'READY_TO_FILE');
@@ -90,12 +102,19 @@ export function DashboardPage() {
     if (
       req.status === 'SUBMITTED' ||
       req.status === 'OVERDUE' ||
-      req.status === 'APPEAL_PREPARED'
+      req.status === 'RESPONSE_RECEIVED' ||
+      req.status === 'APPEAL_PREPARED' ||
+      req.status === 'APPEAL_FILED'
     ) {
       navigate(`/filing/${req.id}`);
       return;
     }
     navigate('/suitability');
+  };
+
+  const handleOpenPage = async (req: RTIRequest, path: string) => {
+    await setActiveRequest(req.id);
+    navigate(path);
   };
 
   return (
@@ -123,6 +142,10 @@ export function DashboardPage() {
             <Link to={jumpToFilingPath} className="btn-secondary gap-1.5">
               Jump to filing
               <ArrowRight size={14} />
+            </Link>
+            <Link to="/check-reply" className="btn-secondary gap-1.5">
+              <FileSearch size={14} />
+              Check a reply
             </Link>
           </div>
         </div>
@@ -290,6 +313,24 @@ export function DashboardPage() {
                       <ArrowRight size={14} />
                     </div>
                   </button>
+                  <div className="px-6 pb-4 -mt-1 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPage(req, `/filing/${req.id}`)}
+                      className="btn-secondary px-3 py-1.5 text-xs gap-1.5"
+                    >
+                      <FileText size={13} />
+                      Application details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPage(req, `/filing/${req.id}/reply`)}
+                      className="btn-secondary px-3 py-1.5 text-xs gap-1.5"
+                    >
+                      <FileSearch size={13} />
+                      Check reply
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -309,7 +350,7 @@ export function DashboardPage() {
               </h2>
             </div>
             <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Intent signal extraction (English &amp; Hindi), Suitability &amp; Jurisdiction rules engine (Central vs. State, RTI vs. grievance), weighted Authority Recommendation over a curated 10-authority registry, and all Five Statutory Request Checks run deterministically on your input.
+              Intent signal extraction (in English; Hindi and Kannada requests are translated first), Suitability &amp; Jurisdiction rules engine (Central vs. State, RTI vs. grievance), weighted Authority Recommendation over a curated {AUTHORITIES.length - 1}-authority registry, and all Five Statutory Request Checks run deterministically on your input.
             </p>
           </div>
 

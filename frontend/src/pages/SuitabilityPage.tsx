@@ -65,12 +65,15 @@ function QuestionBlock({ request }: { request: RTIRequest }) {
           <p className="mt-1 text-sm text-slate-700 dark:text-slate-300 leading-relaxed break-words">
             {englishQuestion}
           </p>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Your RTI application is drafted and filed in English. You can read the draft in {LANGUAGE_NAMES_EN[request.inputLanguage ?? 'en']} on the draft page.
+          </p>
         </div>
       )}
 
       {translationStatus === 'unavailable' && (
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-          Translation service unavailable — analyzed with built-in {languageName(intent.language)} keywords.
+          This {languageName(intent.language)} question was not translated to English. Analyze it again once the language service is running.
         </p>
       )}
     </div>

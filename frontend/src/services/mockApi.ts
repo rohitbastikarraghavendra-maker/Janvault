@@ -8,15 +8,19 @@ import {
 import { analyzeIntent, detectLanguage } from '../engine/intentAnalyzer';
 import { runQualityChecks } from '../engine/qualityChecker';
 import { evaluateSuitability } from '../engine/suitabilityEngine';
+import { appealDeadline, checkFirstAppeal } from '../engine/appealChecker';
 import type {
+  AppealCheckItem,
   DemoStoreState,
   InputLanguage,
+  RequestStatus,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
 } from '../types/rti';
 import type { AnalyzeOptions, RTIApiClient } from './api';
 import { prepareEnglishQuestion, scriptLanguage, translateText } from './languageApi';
+import { englishApplicationText } from '../engine/applicationText';
 
 export const DEMO_STORE_KEY = 'rti_navigator_demo_state_v1';
 const DEMO_OTP = '123456';
@@ -142,7 +146,7 @@ export function createInitialSeedState(): DemoStoreState {
   };
 }
 
-function reconcileOverdueStatuses(state: DemoStoreState): DemoStoreState {
+export function reconcileOverdueStatuses(state: DemoStoreState): DemoStoreState {
   const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
   const effectiveLabel = formatDemoDisplayDate(effectiveIso);
 
@@ -178,7 +182,7 @@ function reconcileOverdueStatuses(state: DemoStoreState): DemoStoreState {
   return { ...state, requests: updatedRequests };
 }
 
-function loadStore(): DemoStoreState {
+export function loadStore(): DemoStoreState {
   const raw = readRawStorage(DEMO_STORE_KEY);
   if (!raw) {
     const seed = createInitialSeedState();
@@ -200,11 +204,21 @@ function loadStore(): DemoStoreState {
   }
 }
 
-function saveStore(state: DemoStoreState): void {
+export function saveStore(state: DemoStoreState): void {
   writeRawStorage(DEMO_STORE_KEY, JSON.stringify(state));
 }
 
-function findRequestOrThrow(state: DemoStoreState, id: number): RTIRequest {
+/** Statuses after filing, when a PIO reply can be recorded. */
+export const RESPONSE_STATUSES: RequestStatus[] = [
+  'SUBMITTED',
+  'OVERDUE',
+  'RESPONSE_RECEIVED',
+  'APPEAL_PREPARED',
+  'APPEAL_FILED',
+];
+
+/** @internal Store helpers shared with mockResponseApi (the reply service). */
+export function findRequestOrThrow(state: DemoStoreState, id: number): RTIRequest {
   const req = state.requests.find((item) => item.id === id);
   if (!req) {
     throw new Error(`RTI request #${id} not found.`);
@@ -212,7 +226,7 @@ function findRequestOrThrow(state: DemoStoreState, id: number): RTIRequest {
   return req;
 }
 
-function replaceRequest(state: DemoStoreState, updated: RTIRequest): DemoStoreState {
+export function replaceRequest(state: DemoStoreState, updated: RTIRequest): DemoStoreState {
   return {
     ...state,
     requests: state.requests.map((item) => (item.id === updated.id ? updated : item)),
@@ -442,6 +456,11 @@ export const mockApi: RTIApiClient = {
   async updateDraftText(id: number, draftText: string): Promise<RTIRequest> {
     const state = loadStore();
     const req = findRequestOrThrow(state, id);
+    if ((req.draftLanguage ?? 'en') !== 'en') {
+      throw new Error(
+        'This is a reading copy of your application. The application is filed in English: switch the draft to English to edit it.'
+      );
+    }
     const qualityChecks = runQualityChecks({
       selectedAuthorityId: req.selectedAuthorityId,
       intent: req.intent,
@@ -452,8 +471,7 @@ export const mockApi: RTIApiClient = {
     const updated: RTIRequest = {
       ...req,
       draftText,
-      // An edited English draft is its own source; a translated draft keeps its English source.
-      englishDraftText: req.draftLanguage && req.draftLanguage !== 'en' ? req.englishDraftText : undefined,
+      englishDraftText: undefined,
       qualityChecks,
       status: req.status === 'READY_TO_FILE' && !allPassed ? 'DRAFT' : req.status,
       nextAction: allPassed ? 'Ready for quality review' : 'Fix draft quality checks',
@@ -471,10 +489,11 @@ export const mockApi: RTIApiClient = {
     const draftText = language === 'en'
       ? englishSource
       : await translateText(englishSource, 'en', language);
+    // Checks always run on the English application, which is what gets filed.
     const qualityChecks = runQualityChecks({
       selectedAuthorityId: req.selectedAuthorityId,
       intent: req.intent,
-      draftText,
+      draftText: englishSource,
     });
     const allPassed = qualityChecks.every((c) => c.passed);
 
@@ -495,7 +514,9 @@ export const mockApi: RTIApiClient = {
   async validateDraft(id: number, draftText?: string): Promise<QualityCheckItem[]> {
     const state = loadStore();
     const req = findRequestOrThrow(state, id);
-    const textToValidate = draftText ?? req.draftText;
+    // The application is checked in English; a Hindi / Kannada draft is only a reading copy.
+    const isReadingCopy = (req.draftLanguage ?? 'en') !== 'en';
+    const textToValidate = isReadingCopy ? englishApplicationText(req) : (draftText ?? req.draftText);
     const qualityChecks = runQualityChecks({
       selectedAuthorityId: req.selectedAuthorityId,
       intent: req.intent,
@@ -503,7 +524,7 @@ export const mockApi: RTIApiClient = {
     });
     const updated: RTIRequest = {
       ...req,
-      draftText: textToValidate,
+      draftText: isReadingCopy ? req.draftText : textToValidate,
       qualityChecks,
     };
     saveStore(replaceRequest(state, updated));
@@ -516,7 +537,7 @@ export const mockApi: RTIApiClient = {
     const qualityChecks = runQualityChecks({
       selectedAuthorityId: req.selectedAuthorityId,
       intent: req.intent,
-      draftText: req.draftText,
+      draftText: englishApplicationText(req),
     });
     const allPassed = qualityChecks.every((c) => c.passed);
     if (!allPassed) {
@@ -685,6 +706,9 @@ export const mockApi: RTIApiClient = {
   async saveFirstAppeal(id: number, firstAppealDraft: string): Promise<RTIRequest> {
     const state = loadStore();
     const req = findRequestOrThrow(state, id);
+    if (req.appealFiling) {
+      throw new Error('This First Appeal has already been filed and can no longer be changed.');
+    }
     const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
 
     const alreadyRecorded = req.timeline.some((e) => e.id.startsWith(`appeal-${id}`));
@@ -712,6 +736,60 @@ export const mockApi: RTIApiClient = {
     return updated;
   },
 
+  async checkFirstAppeal(id: number, appealText?: string): Promise<AppealCheckItem[]> {
+    const state = loadStore();
+    const req = findRequestOrThrow(state, id);
+    return checkFirstAppeal({
+      appealText: appealText ?? req.firstAppealDraft ?? '',
+      registrationNumber: req.registrationNumber,
+      deadline: appealDeadline(req),
+      today: toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays)),
+    });
+  },
+
+  async fileFirstAppeal(id: number, confirmed: boolean): Promise<RTIRequest> {
+    if (!confirmed) throw new Error('Please confirm the appeal before filing it.');
+    const state = loadStore();
+    const req = findRequestOrThrow(state, id);
+    if (req.appealFiling) throw new Error('This First Appeal has already been filed.');
+    if (!req.firstAppealDraft?.trim()) throw new Error('Save the First Appeal before filing it.');
+    const failed = (await mockApi.checkFirstAppeal(id))
+      .filter((c) => c.blocking && !c.passed)
+      .map((c) => c.title);
+    if (failed.length > 0) throw new Error(`Fix the appeal before filing: ${failed.join('; ')}.`);
+
+    const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
+    const reference = `FA/${effectiveIso.slice(0, 4)}/${String(id).padStart(5, '0')}`;
+    const decisionDueBy = addDaysToIso(effectiveIso, 30);
+    const faa =
+      AUTHORITIES.find((a) => a.id === req.selectedAuthorityId)?.faaTitle ?? 'the First Appellate Authority';
+    const updated: RTIRequest = {
+      ...req,
+      status: 'APPEAL_FILED',
+      appealFiling: {
+        reference,
+        filedAt: effectiveIso,
+        decisionDueBy,
+        basis: req.response ? 'reply' : 'deemed_refusal',
+      },
+      nextAction: "Await the First Appellate Authority's decision",
+      timeline: [
+        ...req.timeline,
+        {
+          id: `appeal-filed-${id}-${effectiveIso}`,
+          label: `First Appeal Filed (${reference})`,
+          detail: `Filed with ${faa}. A decision is due within 30 days (by ${formatDemoDisplayDate(
+            decisionDueBy
+          )}), or 45 days with written reasons, under Section 19(6). If there is no decision, a second appeal lies with the Information Commission under Section 19(3).`,
+          date: effectiveIso,
+          kind: 'success',
+        },
+      ],
+    };
+    saveStore(replaceRequest(state, updated));
+    return updated;
+  },
+
   async advanceDemoClock(days: number): Promise<DemoStoreState> {
     const state = loadStore();
     const nextState = reconcileOverdueStatuses({
@@ -724,12 +802,7 @@ export const mockApi: RTIApiClient = {
 
   async runThirtyDayDemo(): Promise<DemoStoreState> {
     let state = loadStore();
-    const hasPostFiling = state.requests.some(
-      (r) =>
-        r.status === 'SUBMITTED' ||
-        r.status === 'OVERDUE' ||
-        r.status === 'APPEAL_PREPARED'
-    );
+    const hasPostFiling = state.requests.some((r) => RESPONSE_STATUSES.includes(r.status));
 
     if (!hasPostFiling) {
       let target = state.requests.find((r) => r.status === 'READY_TO_FILE') ?? state.requests[0];

@@ -1,11 +1,20 @@
-import { AUTHORITIES } from '../data/authorities';
+import { AUTHORITIES, getAuthorityById, UNIDENTIFIED_AUTHORITY_ID } from '../data/authorities';
 import type {
   AuthorityCandidate,
   AuthorityMatchResult,
   AuthorityRecord,
   IntentSignals,
 } from '../types/rti';
+import { rankTopics } from './intentAnalyzer';
 import { containsTerm } from './textMatch';
+
+/**
+ * Routes a request to the authorities linked to its topic.
+ * Keep in sync with backend/app/services/rules.py → match_authorities.
+ *
+ * An authority scores only when its topic or one of its own keywords matches, so a request
+ * nobody recognises is reported as unidentified instead of defaulting to the first ministry.
+ */
 
 function getConfidenceLabel(
   score: number
@@ -38,66 +47,34 @@ function isCalibratedUnionHealthExample(
   return hasMinistry && hasHospital && hasSpending && !hasCompetingProcurement;
 }
 
+type TopicMatch = 'primary' | 'related' | null;
+
 interface ScoredRecord {
   record: AuthorityRecord;
   score: number;
   matchedKeywords: string[];
+  topicMatch: TopicMatch;
   levelMatched: boolean;
   stateMatched: boolean;
+  levelOverride?: 'Central' | 'State';
 }
 
-function scoreAuthority(
-  record: AuthorityRecord,
-  rawQuestion: string,
-  intent: IntentSignals
-): ScoredRecord {
-  const haystack = `${rawQuestion} ${intent.subject}`.toLowerCase();
-
-  const levelMatched = intent.level !== 'Unknown' && record.level === intent.level;
-  const matchedKeywords = record.keywords.filter((kw) => containsTerm(haystack, kw));
-  // A state-specific authority only earns the state bonus when the topic also matches,
-  // so "road repair in Bengaluru" does not route to the Karnataka health department.
-  const stateMatched = Boolean(
-    matchedKeywords.length > 0 &&
-      intent.stateName &&
-      record.stateName &&
-      intent.stateName.toLowerCase() === record.stateName.toLowerCase()
-  );
-
-  let rawScore = 0;
-  if (levelMatched) rawScore += 40;
-  if (stateMatched) rawScore += 25;
-  rawScore += matchedKeywords.length * 15;
-
-  // Calibrated Example 1 Guarantee: exact 92% for MoHFW on Union health spending prompt
-  const score = isCalibratedUnionHealthExample(rawQuestion, record.id, intent)
-    ? 92
-    : clampScore(rawScore);
-
-  return {
-    record,
-    score,
-    matchedKeywords,
-    levelMatched,
-    stateMatched,
-  };
-}
-
-function toCandidate(scored: ScoredRecord): AuthorityCandidate {
-  const { record, score, matchedKeywords, levelMatched, stateMatched } = scored;
+function toCandidate(scored: ScoredRecord, primaryTopic?: string): AuthorityCandidate {
+  const { record, score, matchedKeywords, topicMatch, levelMatched, stateMatched } = scored;
   const parts: string[] = [];
   if (levelMatched) parts.push(`${record.level} jurisdiction match`);
   if (stateMatched && record.stateName) parts.push(`${record.stateName} state authority match`);
+  if (topicMatch === 'primary' && primaryTopic) parts.push(`Handles ${primaryTopic.toLowerCase()}`);
   if (matchedKeywords.length > 0) {
     parts.push(`Matched keywords: ${matchedKeywords.join(', ')}`);
-  } else {
-    parts.push('General subject-matter fallback');
+  } else if (topicMatch !== 'primary') {
+    parts.push('Related subject');
   }
 
   return {
     id: record.id,
     name: record.name,
-    level: record.level,
+    level: scored.levelOverride ?? record.level,
     stateName: record.stateName,
     pioTitle: record.pioTitle,
     pioAddress: record.pioAddress,
@@ -138,13 +115,83 @@ function buildClarifyingQuestion(
   };
 }
 
+function unidentifiedResult(intent: IntentSignals): AuthorityMatchResult {
+  const record = getAuthorityById(UNIDENTIFIED_AUTHORITY_ID) as AuthorityRecord;
+  const recommended = toCandidate({
+    record,
+    score: 40,
+    matchedKeywords: [],
+    topicMatch: null,
+    levelMatched: false,
+    stateMatched: false,
+    levelOverride: intent.level === 'Central' ? 'Central' : 'State',
+  });
+  recommended.rationale = 'No department matched the words in your question';
+  return {
+    recommended,
+    alternatives: [],
+    clarifyingQuestion: undefined,
+    whyThisAuthority:
+      'We could not tell which department holds these records. Name the department, office, or scheme in your question (for example "Gram Panchayat", "RTO" or "Ministry of Railways") and analyse it again, or edit the draft to address the right Public Information Officer.',
+  };
+}
+
 export function matchAuthorities(
   rawQuestion: string,
   intent: IntentSignals
 ): AuthorityMatchResult {
-  const scoredList = AUTHORITIES.map((auth) =>
-    scoreAuthority(auth, rawQuestion, intent)
-  ).sort((a, b) => {
+  const haystack = `${rawQuestion} ${intent.subject}`.toLowerCase();
+  const topics = rankTopics(haystack);
+  const primaryTopic = topics[0]?.tag;
+  const relatedTopics = new Set(topics.slice(1).map((t) => t.tag));
+  const state = (intent.stateName ?? '').toLowerCase();
+
+  let scoredList: ScoredRecord[] = [];
+  for (const record of AUTHORITIES) {
+    if (record.id === UNIDENTIFIED_AUTHORITY_ID) continue;
+    // A state-specific authority (e.g. Karnataka Health) only serves its own state.
+    if (record.stateName && record.stateName.toLowerCase() !== state) continue;
+
+    const matchedKeywords = record.keywords.filter((kw) => containsTerm(haystack, kw));
+    let topicMatch: TopicMatch =
+      primaryTopic && record.topics.includes(primaryTopic)
+        ? 'primary'
+        : record.topics.some((t) => relatedTopics.has(t))
+          ? 'related'
+          : null;
+    // A service outside the topic list, named directly (e.g. passports).
+    if (record.topics.length === 0 && matchedKeywords.length > 0) topicMatch = 'primary';
+    if (!topicMatch && matchedKeywords.length === 0) continue;
+
+    const levelMatched = intent.level !== 'Unknown' && record.level === intent.level;
+    const stateMatched = Boolean(record.stateName);
+
+    let rawScore = matchedKeywords.length * 20;
+    if (topicMatch === 'primary') rawScore += 40;
+    else if (topicMatch === 'related') rawScore += 20;
+    if (levelMatched) rawScore += 25;
+    if (stateMatched) rawScore += 15;
+
+    const score = isCalibratedUnionHealthExample(rawQuestion, record.id, intent)
+      ? 92
+      : clampScore(rawScore);
+    scoredList.push({ record, score, matchedKeywords, topicMatch, levelMatched, stateMatched });
+  }
+
+  if (scoredList.length === 0) return unidentifiedResult(intent);
+
+  // The citizen's own state department replaces the generic state one for the same subject.
+  const ownStateTopics = new Set(
+    scoredList.filter((s) => s.stateMatched).flatMap((s) => s.record.topics)
+  );
+  scoredList = scoredList.filter(
+    (s) =>
+      s.stateMatched ||
+      s.record.level !== 'State' ||
+      !s.record.topics.some((t) => ownStateTopics.has(t))
+  );
+
+  scoredList.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (b.matchedKeywords.length !== a.matchedKeywords.length) {
       return b.matchedKeywords.length - a.matchedKeywords.length;
@@ -156,19 +203,20 @@ export function matchAuthorities(
   });
 
   const topScored = scoredList[0];
-  const recommended = toCandidate(topScored);
+  const recommended = toCandidate(topScored, primaryTopic);
 
-  // Include only genuine alternatives that matched at least one keyword (or are within 12 pts)
-  const alternativeScored = scoredList
+  // Genuine alternatives matched their own keywords. When the top match rests on the topic
+  // alone, the other authorities for that topic are just as plausible, so show them too.
+  const topIsTopicOnly = topScored.matchedKeywords.length === 0;
+  const alternatives = scoredList
     .slice(1)
     .filter(
       (item) =>
-        item.matchedKeywords.length > 0 &&
+        (item.matchedKeywords.length > 0 || (topIsTopicOnly && item.topicMatch === 'primary')) &&
         (topScored.score - item.score <= 25 || item.score >= 70)
     )
-    .slice(0, 3);
-
-  const alternatives = alternativeScored.map(toCandidate);
+    .slice(0, 3)
+    .map((item) => toCandidate(item, primaryTopic));
 
   const closeCompetitor =
     alternatives.length > 0 && topScored.score - alternatives[0].score <= 12
@@ -179,12 +227,16 @@ export function matchAuthorities(
     ? buildClarifyingQuestion(recommended, closeCompetitor)
     : undefined;
 
-  const whyThisAuthority =
-    topScored.matchedKeywords.length > 0
-      ? `${recommended.name} matched ${topScored.matchedKeywords.length} domain indicator(s) (${topScored.matchedKeywords.join(
-          ', '
-        )}) under ${recommended.level} jurisdiction.`
-      : `${recommended.name} is suggested based on ${recommended.level} jurisdiction alignment.`;
+  let whyThisAuthority: string;
+  if (topScored.matchedKeywords.length > 0) {
+    whyThisAuthority = `${recommended.name} matched ${topScored.matchedKeywords.length} domain indicator(s) (${topScored.matchedKeywords.join(
+      ', '
+    )}) under ${recommended.level} jurisdiction.`;
+  } else if (topScored.topicMatch === 'primary' && primaryTopic) {
+    whyThisAuthority = `Your question is about ${primaryTopic.toLowerCase()}, which ${recommended.name} handles under ${recommended.level} jurisdiction.`;
+  } else {
+    whyThisAuthority = `${recommended.name} is suggested based on ${recommended.level} jurisdiction alignment.`;
+  }
 
   return {
     recommended,

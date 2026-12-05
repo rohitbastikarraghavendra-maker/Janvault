@@ -1,40 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { AUTHORITIES } from '../../data/authorities';
+import { TOPIC_RULES } from '../../data/registry.generated';
+import { storedTranslation } from '../../services/demoTranslations';
 import { generateFirstAppealDraft } from '../appealGenerator';
 import { matchAuthorities } from '../authorityMatcher';
 import {
   generateNextSection6Draft,
   generateSection6Draft,
 } from '../draftGenerator';
-import { analyzeIntent } from '../intentAnalyzer';
+import { analyzeIntent, detectLanguage } from '../intentAnalyzer';
 import { runQualityChecks } from '../qualityChecker';
 import { evaluateSuitability } from '../suitabilityEngine';
 
 describe('Curated Public Authority Registry', () => {
-  it('contains all 15 Central and State Public Authorities with ministry and department', () => {
-    expect(AUTHORITIES).toHaveLength(15);
+  it('links every topic to at least one Central or State authority, each with ministry and department', () => {
     for (const auth of AUTHORITIES) {
       expect(auth.ministry.length).toBeGreaterThan(0);
       expect(auth.department.length).toBeGreaterThan(0);
     }
     const ids = AUTHORITIES.map((a) => a.id);
-    expect(ids).toEqual([
-      'mohfw',
-      'cdsco',
-      'dghs',
-      'ka-health',
-      'municipal',
-      'railways',
-      'morth',
-      'education',
-      'finance',
-      'state-pwd',
-      'state-food',
-      'state-police',
-      'state-electricity',
-      'state-revenue',
-      'epfo',
-    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const original of ['mohfw', 'cdsco', 'dghs', 'ka-health', 'municipal', 'railways', 'morth', 'education',
+      'finance', 'state-pwd', 'state-food', 'state-police', 'state-electricity', 'state-revenue', 'epfo']) {
+      expect(ids).toContain(original);
+    }
+    expect(TOPIC_RULES).toHaveLength(35);
+    for (const rule of TOPIC_RULES) {
+      expect(AUTHORITIES.some((a) => a.topics.includes(rule.tag)), rule.tag).toBe(true);
+    }
   });
 });
 
@@ -99,16 +92,19 @@ describe('Home Page Examples — Deterministic Rules Engine', () => {
     expect(match.recommended.confidenceLabel).toBe('HIGH CONFIDENCE');
   });
 
-  it('Example 4 (Broken streetlights in Hindi): detects Hindi input, flags as Grievance redirect with CPGRAMS guidance and RTI reframe suggestion', () => {
-    const prompt =
+  it('Example 4 (Broken streetlights in Hindi): the English translation is flagged as a Grievance redirect with CPGRAMS guidance and RTI reframe suggestion', () => {
+    const hindi =
       'मेरे इलाके में पिछले तीन महीने से स्ट्रीट लाइटें खराब हैं। कई बार शिकायत करने के बाद भी नगर निगम ने उन्हें ठीक नहीं किया है। मैं इस समस्या का समाधान कैसे करवा सकता हूँ?';
+    // The engine reads English only: the question is translated first.
+    const prompt = storedTranslation(hindi) as string;
+    expect(prompt).toContain('Municipal Corporation');
     const intent = analyzeIntent(prompt);
     const suitability = evaluateSuitability(prompt, intent);
     const match = matchAuthorities(prompt, intent);
 
-    expect(intent.language).toBe('hi');
+    expect(detectLanguage(hindi)).toBe('hi');
     expect(intent.level).toBe('State');
-    expect(intent.period).toBe('पिछले तीन महीने');
+    expect(intent.period).toBe('last three months');
     expect(suitability.isSuitable).toBe(false);
     expect(suitability.route).toBe('grievance');
     expect(suitability.grievanceGuidance).toBeDefined();

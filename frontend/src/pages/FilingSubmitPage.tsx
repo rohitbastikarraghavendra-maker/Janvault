@@ -5,6 +5,7 @@ import { FilingStepper } from '../components/FilingStepper';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
 import { formatDemoDisplayDate } from '../services/api';
+import { englishApplicationText } from '../engine/applicationText';
 
 export function FilingSubmitPage() {
   const { id = '1' } = useParams();
@@ -50,7 +51,7 @@ Applicant:           ${request.applicant?.name ?? 'Demo Applicant'} (${request.a
 Fee Paid:            Rs. ${request.payment?.amountInr ?? 10}/- (${request.payment?.transactionRef ?? 'DEMO'})
 
 --- SECTION 6 APPLICATION ---
-${request.draftText}
+${englishApplicationText(request)}
 `;
     const blob = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);

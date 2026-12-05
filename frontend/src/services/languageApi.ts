@@ -1,5 +1,6 @@
 import { detectLanguage } from '../engine/intentAnalyzer';
 import type { InputLanguage, TranslationStatus } from '../types/rti';
+import { storedTranslation, TRANSLATION_UNAVAILABLE_MESSAGE } from './demoTranslations';
 
 /**
  * Voice transcription and translation (Sarvam AI), proxied through the FastAPI backend
@@ -7,7 +8,7 @@ import type { InputLanguage, TranslationStatus } from '../types/rti';
  *
  * Enabled automatically in production mode (VITE_DEMO_MODE=false). In demo mode set
  * VITE_LANGUAGE_SERVICES=true and run the backend to use voice input and translation;
- * otherwise Hindi and Kannada text is analyzed directly by the deterministic engine.
+ * otherwise only the built-in example questions (stored translations) can be analyzed in Hindi or Kannada.
  */
 
 const API_BASE =
@@ -187,24 +188,27 @@ export function scriptLanguage(text: string): InputLanguage {
 }
 
 /**
- * Produces the English text used by the rules engine. Never throws: when translation
- * is unavailable the engine falls back to its built-in Hindi and Kannada vocabulary.
+ * Produces the English text used by the rules engine, which reads English only.
+ * Sarvam translates Hindi and Kannada; the built-in examples also have stored translations.
+ * Throws TRANSLATION_UNAVAILABLE_MESSAGE when a non-English question cannot be translated,
+ * so it is never analyzed (and misrouted) in a language the engine does not read.
  */
 export async function prepareEnglishQuestion(text: string): Promise<PreparedQuestion> {
   const sourceLanguage = scriptLanguage(text);
   if (sourceLanguage === 'en') {
     return { translationStatus: 'not_needed', sourceLanguage };
   }
-  if (!isLanguageServiceEnabled) {
-    return { translationStatus: 'unavailable', sourceLanguage };
-  }
-  try {
-    const englishQuestion = (await translateToEnglish(text, sourceLanguage)).trim();
-    if (!englishQuestion) {
-      return { translationStatus: 'unavailable', sourceLanguage };
+  let englishQuestion: string | undefined;
+  if (isLanguageServiceEnabled) {
+    try {
+      englishQuestion = (await translateToEnglish(text, sourceLanguage)).trim() || undefined;
+    } catch {
+      englishQuestion = undefined;
     }
-    return { englishQuestion, translationStatus: 'translated', sourceLanguage };
-  } catch {
-    return { translationStatus: 'unavailable', sourceLanguage };
   }
+  englishQuestion = englishQuestion ?? storedTranslation(text);
+  if (!englishQuestion) {
+    throw new Error(TRANSLATION_UNAVAILABLE_MESSAGE);
+  }
+  return { englishQuestion, translationStatus: 'translated', sourceLanguage };
 }

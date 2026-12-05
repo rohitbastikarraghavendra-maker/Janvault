@@ -11,7 +11,9 @@ export type RequestStatus =
   | 'READY_TO_FILE'
   | 'SUBMITTED'
   | 'OVERDUE'
-  | 'APPEAL_PREPARED';
+  | 'RESPONSE_RECEIVED'
+  | 'APPEAL_PREPARED'
+  | 'APPEAL_FILED';
 
 export interface AuthorityRecord {
   id: string;
@@ -27,6 +29,8 @@ export interface AuthorityRecord {
   /** Department, directorate, or office that actually holds the records. */
   department: string;
   keywords: string[];
+  /** Topic tags (TOPIC_RULES) this authority handles. */
+  topics: string[];
 }
 
 export interface IntentSignals {
@@ -173,6 +177,134 @@ export interface RTIRequest {
   dueDate?: string; // filedAt + 30 days
   timeline: StatusEvent[];
   firstAppealDraft?: string;
+  /** The PIO's reply, once the citizen uploads it, with its point-by-point analysis. */
+  response?: RTIResponseRecord;
+  /** Set once the First Appeal has been filed; the appeal text is then final. */
+  appealFiling?: AppealFiling;
+}
+
+/** How well one requested item was answered by the PIO's reply. */
+export type ResponseAssessment = 'answered' | 'incomplete' | 'missing' | 'follow_up' | 'refused';
+
+export interface ResponseItemAnalysis {
+  /** 1-based point number in the original application. */
+  index: number;
+  /** The requested item as written in the application. */
+  question: string;
+  /** Short description of what the reply says (e.g. "₹48 lakh", "Not enclosed"). */
+  responseSummary: string;
+  /** The passage of the reply this assessment is based on. */
+  responseExcerpt?: string;
+  assessment: ResponseAssessment;
+  /** Why the item got this assessment, in plain words. */
+  reason: string;
+  /** True when the item asked for a copy of a document (report, certificate, order …). */
+  asksForDocument: boolean;
+  /** Exemption section the PIO cited, if any (e.g. "Section 8(1)(j)"). */
+  exemptionCited?: string;
+}
+
+export type FinancialMetricKey =
+  | 'sanctioned'
+  | 'released'
+  | 'expenditure'
+  | 'balance'
+  | 'contract'
+  | 'remaining'
+  | 'unspent_released';
+
+export interface FinancialMetric {
+  key: FinancialMetricKey;
+  label: string;
+  amountInr: number;
+  /** 'stated' when written in the reply; 'computed' when derived from other figures. */
+  source: 'stated' | 'computed';
+  /** The sentence the figure was taken from, or how it was computed. */
+  evidence: string;
+}
+
+export interface FinancialSummary {
+  metrics: FinancialMetric[];
+  /** Inconsistencies worth asking about (e.g. spending above the released amount). */
+  flags: string[];
+  /** Status of requested documents, shown alongside the figures. */
+  documents: { label: string; status: string; assessment: ResponseAssessment }[];
+}
+
+export type AppealGroundKind =
+  | 'unanswered'
+  | 'missing_document'
+  | 'partial'
+  | 'unexplained_refusal'
+  | 'exemption_claimed'
+  | 'referred'
+  | 'unrelated'
+  | 'late_response';
+
+/** A possible First Appeal ground. The citizen decides whether to include it. */
+export interface AppealGround {
+  id: string;
+  kind: AppealGroundKind;
+  title: string;
+  /** Neutral explanation of what was observed and why it may be a ground. */
+  explanation: string;
+  /** Relevant provisions of the RTI Act, 2005. */
+  provision: string;
+  /** What the appellant asks the First Appellate Authority to order. */
+  remedy: string;
+  /** Point number in the application, when the ground relates to one item. */
+  itemIndex?: number;
+  question?: string;
+  responseExcerpt?: string;
+  /** Proposed for inclusion by default; grounds needing the citizen's judgement start unticked. */
+  suggested: boolean;
+}
+
+export interface ResponseAnalysis {
+  items: ResponseItemAnalysis[];
+  counts: Record<ResponseAssessment, number>;
+  /** Share of the application's key terms that appear anywhere in the reply (0–1). */
+  relevance: number;
+  isLikelyUnrelated: boolean;
+  /** Whether the reply was split into numbered point-wise answers. */
+  pointWise: boolean;
+  financials?: FinancialSummary;
+  grounds: AppealGround[];
+  /** Last date to file a First Appeal: 30 days from receiving the reply (Section 19(1)). */
+  appealDeadline: string;
+  /** Days the reply came after the 30-day deadline (0 when on time). */
+  daysLate: number;
+  summary: string;
+}
+
+export interface RTIResponseRecord {
+  fileName: string;
+  /** ISO date the citizen received the reply. */
+  receivedOn: string;
+  pageCount?: number;
+  /** Text extracted from the reply, as received. */
+  text: string;
+  language: InputLanguage;
+  /** English translation used for analysis when the reply was in Hindi or Kannada. */
+  englishText?: string;
+  translationStatus: TranslationStatus;
+  analysis: ResponseAnalysis;
+  analyzedAt: string;
+}
+
+export interface RecordResponseInput {
+  fileName: string;
+  receivedOn: string;
+  text: string;
+  pageCount?: number;
+}
+
+/** An RTI filed outside this app, imported so its reply can be analyzed. */
+export interface ImportFiledRequestInput {
+  applicationText: string;
+  filedOn: string;
+  registrationNumber?: string;
+  fileName?: string;
 }
 
 export interface DemoStoreState {
@@ -180,4 +312,24 @@ export interface DemoStoreState {
   nextId: number;
   activeRequestId: number | null;
   requests: RTIRequest[];
+}
+
+/** A First Appeal filed with the First Appellate Authority (Section 19(1)). */
+export interface AppealFiling {
+  reference: string; // e.g. FA/2026/00042
+  filedAt: string;
+  /** Section 19(6): decide within 30 days (45 with written reasons). */
+  decisionDueBy: string;
+  basis: 'deemed_refusal' | 'reply';
+}
+
+/** Pre-filing review of a First Appeal (keep in sync with backend appeal_checks.py). */
+export interface AppealCheckItem {
+  id: 'addressed' | 'application' | 'grounds' | 'relief' | 'content' | 'timeliness';
+  title: string;
+  description: string;
+  passed: boolean;
+  /** Blocking checks must pass before filing; the 30-day limit is advisory. */
+  blocking: boolean;
+  fixHint?: string;
 }

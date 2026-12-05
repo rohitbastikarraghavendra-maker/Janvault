@@ -11,12 +11,16 @@ import {
   type AnalyzeOptions,
   formatDemoDisplayDate,
   getEffectiveDateObj,
+  responseApi,
   rtiApi,
   toIsoDate,
 } from '../services/api';
 import type {
+  AppealCheckItem,
   DemoStoreState,
+  ImportFiledRequestInput,
   InputLanguage,
+  RecordResponseInput,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
@@ -68,6 +72,10 @@ interface RTIContextValue {
   ) => Promise<RTIRequest>;
   submitRequest: (id: number, confirmed: boolean) => Promise<RTIRequest>;
   saveFirstAppeal: (id: number, firstAppealDraft: string) => Promise<RTIRequest>;
+  recordResponse: (id: number, input: RecordResponseInput) => Promise<RTIRequest>;
+  importFiledRequest: (input: ImportFiledRequestInput) => Promise<RTIRequest>;
+  checkFirstAppeal: (id: number, appealText?: string) => Promise<AppealCheckItem[]>;
+  fileFirstAppeal: (id: number, confirmed: boolean) => Promise<RTIRequest>;
   advanceDemoClock: (days: number) => Promise<DemoStoreState>;
   runThirtyDayDemo: () => Promise<DemoStoreState>;
   resetDemo: () => Promise<DemoStoreState>;
@@ -256,6 +264,39 @@ export function RTIProvider({ children }: { children: ReactNode }) {
     [refreshState]
   );
 
+  const recordResponse = useCallback(
+    async (id: number, input: RecordResponseInput) => {
+      const req = await responseApi.recordResponse(id, input);
+      await refreshState();
+      return req;
+    },
+    [refreshState]
+  );
+
+  const importFiledRequest = useCallback(
+    async (input: ImportFiledRequestInput) => {
+      const req = await responseApi.importFiledRequest(input);
+      await rtiApi.setActiveRequest(req.id);
+      await refreshState();
+      return req;
+    },
+    [refreshState]
+  );
+
+  const checkFirstAppeal = useCallback(
+    (id: number, appealText?: string) => rtiApi.checkFirstAppeal(id, appealText),
+    []
+  );
+
+  const fileFirstAppeal = useCallback(
+    async (id: number, confirmed: boolean) => {
+      const req = await rtiApi.fileFirstAppeal(id, confirmed);
+      await refreshState();
+      return req;
+    },
+    [refreshState]
+  );
+
   const advanceDemoClock = useCallback(async (days: number) => {
     const next = await rtiApi.advanceDemoClock(days);
     setStore(next);
@@ -316,6 +357,10 @@ export function RTIProvider({ children }: { children: ReactNode }) {
     processPayment,
     submitRequest,
     saveFirstAppeal,
+    recordResponse,
+    importFiledRequest,
+    checkFirstAppeal,
+    fileFirstAppeal,
     advanceDemoClock,
     runThirtyDayDemo,
     resetDemo,

@@ -1,4 +1,4 @@
-import { getAuthorityById } from '../data/authorities';
+import { getAuthorityById, UNIDENTIFIED_AUTHORITY_ID } from '../data/authorities';
 import type { IntentSignals, QualityCheckItem } from '../types/rti';
 import { findOffensiveTerms, offensiveLanguageMessage } from './moderation';
 
@@ -71,7 +71,7 @@ const REPEATED_CHAR_SPAM_RE = /([^-\s=])\1{8,}/;
 
 // Valid abbreviations/domains where '.' may precede characters without a space
 const ALLOWED_DOTTED_RE =
-  /^(rs\.|dr\.|mr\.|ms\.|mrs\.|shri\.|smt\.|no\.|sec\.|e\.g\.|i\.e\.|etc\.|vs\.|rtionline\.gov\.in|pgportal\.gov\.in|\d+\.\d+)$/i;
+  /^(rs\.|dr\.|mr\.|ms\.|mrs\.|shri\.|smt\.|no\.|sec\.|e\.g\.|i\.e\.|etc\.|vs\.|rtionline\.gov\.in|pgportal\.gov\.in|\d+(?:\.\d+)+)$/i;
 
 // Legitimate mixed alphanumeric tokens in RTI letters
 const ALLOWED_ALPHANUM_RE =
@@ -278,7 +278,9 @@ export function findGibberishToken(trimmed: string): string | null {
       if (/^[\d\-–(),/]+$/.test(sub)) continue;
       if (/^\d+\([a-z0-9]+\)$/i.test(sub)) continue;
 
-      const stripped = sub.replace(/^\((.+)\)$/, '$1').replace(/^\[(.+)\]$/, '$1');
+      const bracketless = sub.replace(/^\((.+)\)$/, '$1').replace(/^\[(.+)\]$/, '$1');
+      // Number-word compounds ("30-day", "5-year") are checked by their word part only.
+      const stripped = bracketless.replace(/^\d+[-–]([a-zA-Z]+)$/, '$1');
       if (!stripped) continue;
 
       // Mixed letters + digits (e.g. "2evgrqo4", "hvtoii2iq4rhlviu", "3g1oc")
@@ -437,7 +439,8 @@ export function runQualityChecks(params: {
   const lower = trimmed.toLowerCase();
 
   const authority = getAuthorityById(selectedAuthorityId);
-  const authorityExists = Boolean(selectedAuthorityId && authority);
+  // "Department not identified yet" is a placeholder, not an authority to file with.
+  const authorityExists = Boolean(selectedAuthorityId && authority && authority.id !== UNIDENTIFIED_AUTHORITY_ID);
   const jurisdictionDetermined = intent.level === 'Central' || intent.level === 'State';
 
   const indic = isIndicScriptText(trimmed);
@@ -475,7 +478,9 @@ export function runQualityChecks(params: {
       passed: authorityExists,
       fixHint: authorityExists
         ? undefined
-        : 'Select a matching Public Authority before proceeding to filing.',
+        : authority?.id === UNIDENTIFIED_AUTHORITY_ID
+          ? 'We could not identify the department. Name the department or office in your question and analyze it again.'
+          : 'Select a matching Public Authority before proceeding to filing.',
     },
     {
       id: 'jurisdiction',

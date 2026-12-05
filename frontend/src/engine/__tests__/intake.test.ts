@@ -3,6 +3,7 @@ import { matchAuthorities } from '../authorityMatcher';
 import { analyzeIntent, detectLanguage } from '../intentAnalyzer';
 import { evaluateSuitability, segmentRequest } from '../suitabilityEngine';
 import { containsTerm } from '../textMatch';
+import { storedTranslation } from '../../services/demoTranslations';
 
 function analyze(text: string) {
   const intent = analyzeIntent(text);
@@ -57,11 +58,11 @@ describe('Grievance vs RTI segmentation', () => {
     );
   });
 
-  it('splits a mixed Kannada request', () => {
-    const text =
-      'ನಮ್ಮ ಬಡಾವಣೆಯಲ್ಲಿ ಬೀದಿ ದೀಪಗಳು ಕೆಟ್ಟು ಹೋಗಿವೆ. 2024-25 ರಲ್ಲಿ ಬೀದಿ ದೀಪ ನಿರ್ವಹಣೆಗೆ ಮಾಡಿದ ವೆಚ್ಚದ ಮಾಹಿತಿ ನೀಡಿ.';
-    const { intent, suitability, match } = analyze(text);
-    expect(intent.language).toBe('kn');
+  it('splits a mixed Kannada request once it is translated to English', () => {
+    const kannada =
+      'ನಮ್ಮ ಬಡಾವಣೆಯಲ್ಲಿ ಬೀದಿ ದೀಪಗಳು ಕೆಟ್ಟು ಹೋಗಿವೆ. 2024-25 ರಲ್ಲಿ ನಮ್ಮ ವಾರ್ಡ್‌ನ ಬೀದಿ ದೀಪ ನಿರ್ವಹಣೆಗೆ ಮಾಡಿದ ವೆಚ್ಚದ ಮಾಹಿತಿ ನೀಡಿ.';
+    expect(detectLanguage(kannada)).toBe('kn');
+    const { intent, suitability, match } = analyze(storedTranslation(kannada) as string);
     expect(intent.level).toBe('State');
     expect(suitability.route).toBe('mixed');
     expect(match.recommended.id).toBe('municipal');

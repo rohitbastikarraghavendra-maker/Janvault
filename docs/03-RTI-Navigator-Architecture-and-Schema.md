@@ -35,37 +35,53 @@ rti-navigator/
 │       ├── App.tsx                     # Complete route table & guards
 │       ├── index.css                   # Tailwind layers + custom utilities + keyframes
 │       ├── types/rti.ts                # Shared domain TypeScript interfaces
-│       ├── data/authorities.ts         # 15 curated Central & State Public Authorities
+│       ├── data/registry.generated.ts  # 35 TOPIC_RULES + 77 authorities (+ 'unidentified'), generated from backend/app/services/registry.py
+│       ├── data/authorities.ts         # re-exports the registry + getAuthorityById
 │       ├── engine/
 │       │   ├── intentAnalyzer.ts
 │       │   ├── suitabilityEngine.ts
 │       │   ├── authorityMatcher.ts
 │       │   ├── draftGenerator.ts
 │       │   ├── qualityChecker.ts
-│       │   └── appealGenerator.ts
+│       │   ├── appealGenerator.ts      # deemed-refusal + evidence-backed appeals
+│       │   ├── responseAnalyzer.ts     # reply ↔ question matching & assessment
+│       │   ├── appealGrounds.ts        # reviewable appeal grounds
+│       │   ├── appealChecker.ts        # First Appeal pre-filing checks (mirrors appeal_checks.py)
+│       │   ├── applicationText.ts      # English filing text vs. reading copy
+│       │   └── financialExtractor.ts   # rupee figures from replies
 │       ├── services/
 │       │   ├── api.ts                  # RTIApiClient interface + mode selector
 │       │   ├── mockApi.ts              # localStorage persistence + demo clock + OTP/fee sim
-│       │   └── httpApi.ts              # FastAPI REST connector
+│       │   ├── httpApi.ts              # FastAPI REST connector
+│       │   ├── mockResponseApi.ts      # response service, demo mode (replies, imports)
+│       │   ├── httpResponseApi.ts      # response service, /api/responses
+│       │   ├── languageApi.ts          # Sarvam voice/translation + prepareEnglishQuestion
+│       │   ├── demoTranslations.ts     # stored English translations of the built-in examples
+│       │   └── pdfText.ts              # in-browser PDF text extraction (pdfjs-dist, lazy-loaded)
 │       ├── context/RTIContext.tsx      # Reactive app state provider
 │       ├── components/
 │       │   ├── Layout.tsx
 │       │   ├── Breadcrumb.tsx
 │       │   ├── FilingStepper.tsx
-│       │   └── WalkthroughWidget.tsx
+│       │   ├── WalkthroughWidget.tsx
+│       │   ├── AppealEditor.tsx, ReadingCopy.tsx
+│       │   └── response/               # ResponseUploader, ResponseAnalysisTable, FinancialDashboard, AppealGroundsReview
 │       └── pages/
 │           ├── HomePage.tsx, SuitabilityPage.tsx, AuthorityPage.tsx
 │           ├── DraftPage.tsx, QualityCheckPage.tsx, ReadyToFilePage.tsx
 │           ├── FilingApplicantPage.tsx, FilingDocumentsPage.tsx
 │           ├── FilingPaymentPage.tsx, FilingReviewPage.tsx, FilingSubmitPage.tsx
 │           ├── DashboardPage.tsx, RequestDetailPage.tsx
+│           ├── ReplyCheckPage.tsx, AppealReviewPage.tsx, CheckReplyPage.tsx
 │           └── HowItWorksPage.tsx, HelpPage.tsx
 └── backend/                            # Optional Full-Stack Phase (FastAPI + PostgreSQL)
     ├── requirements.txt
     └── app/
         ├── main.py, database.py, models.py, schemas.py
-        ├── routers/rti.py
-        └── services/ (rules.py, ai_draft.py)
+        ├── routers/rti.py (/api/rti), responses.py (/api/responses), language.py
+        ├── services/ (registry.py, rules.py, response_analysis.py, appeal_checks.py,
+        │             demo_translations.py, ai_draft.py, sarvam.py)
+        └── ../scripts/export_registry.py   # writes frontend/src/data/registry.generated.ts
 ```
 
 ---
@@ -80,7 +96,9 @@ export type RequestStatus =
   | 'READY_TO_FILE'
   | 'SUBMITTED'
   | 'OVERDUE'
-  | 'APPEAL_PREPARED';
+  | 'RESPONSE_RECEIVED'   // PIO reply recorded and analyzed
+  | 'APPEAL_PREPARED'
+  | 'APPEAL_FILED';       // First Appeal filed (appealFiling set; appeal text final)
 
 export type InputLanguage = 'en' | 'hi' | 'kn';
 export type TranslationStatus = 'not_needed' | 'translated' | 'unavailable';
@@ -216,6 +234,82 @@ export interface RTIRequest {
   dueDate?: string; // filedAt + 30 days
   timeline: StatusEvent[];
   firstAppealDraft?: string;
+  response?: RTIResponseRecord; // PIO reply + analysis
+  appealFiling?: AppealFiling;  // { reference: 'FA/YYYY/NNNNN', filedAt, decisionDueBy, basis: 'deemed_refusal' | 'reply' }
+}
+
+// ---- Reply analysis (items 9–11) ----
+export type ResponseAssessment = 'answered' | 'incomplete' | 'missing' | 'follow_up' | 'refused';
+
+export interface ResponseItemAnalysis {
+  index: number;            // point number in the application
+  question: string;
+  responseSummary: string;  // e.g. '₹48 lakh', 'Not enclosed', 'Referred to another office'
+  responseExcerpt?: string; // the matched passage of the reply
+  assessment: ResponseAssessment;
+  reason: string;
+  asksForDocument: boolean;
+  exemptionCited?: string;  // e.g. 'Section 8(1)(j)'
+}
+
+export type FinancialMetricKey =
+  | 'sanctioned' | 'released' | 'expenditure' | 'balance'
+  | 'contract' | 'remaining' | 'unspent_released';
+
+export interface FinancialMetric {
+  key: FinancialMetricKey;
+  label: string;
+  amountInr: number;
+  source: 'stated' | 'computed'; // computed = derived from stated figures
+  evidence: string;
+}
+
+export interface FinancialSummary {
+  metrics: FinancialMetric[];
+  flags: string[]; // e.g. spent more than released
+  documents: { label: string; status: string; assessment: ResponseAssessment }[];
+}
+
+export type AppealGroundKind =
+  | 'unanswered' | 'missing_document' | 'partial' | 'unexplained_refusal'
+  | 'exemption_claimed' | 'referred' | 'unrelated' | 'late_response';
+
+export interface AppealGround {
+  id: string;
+  kind: AppealGroundKind;
+  title: string;
+  explanation: string;
+  provision: string;
+  remedy: string;
+  itemIndex?: number;
+  question?: string;
+  responseExcerpt?: string;
+  suggested: boolean; // pre-ticked; the citizen confirms every ground
+}
+
+export interface ResponseAnalysis {
+  items: ResponseItemAnalysis[];
+  counts: Record<ResponseAssessment, number>;
+  relevance: number;
+  isLikelyUnrelated: boolean;
+  pointWise: boolean;       // reply answered point by point
+  financials?: FinancialSummary;
+  grounds: AppealGround[];
+  appealDeadline: string;   // receivedOn + 30 days (Section 19(1))
+  daysLate: number;
+  summary: string;
+}
+
+export interface RTIResponseRecord {
+  fileName: string;
+  receivedOn: string;
+  pageCount?: number;
+  text: string;
+  language: InputLanguage;
+  englishText?: string;
+  translationStatus: TranslationStatus;
+  analysis: ResponseAnalysis;
+  analyzedAt: string;
 }
 
 export interface DemoStoreState {
@@ -233,21 +327,25 @@ export interface DemoStoreState {
 | Table / Endpoint | Key Columns / Payload | Responsibility |
 | --- | --- | --- |
 | `users` | `id`, `name`, `email`, `mobile`, `is_bpl_exempt`, `created_at` | Applicant profile & verification metadata |
-| `rti_records` | `id`, `user_id`, `registration_number`, `raw_question`, `input_language`, `english_question`, `translation_status`, `intent_json`, `authority_id`, `draft_text`, `draft_language`, `english_draft_text`, `status`, `filed_at`, `due_date`, `first_appeal_draft` | Primary RTI lifecycle record |
+| `rti_records` | `id`, `user_id`, `registration_number`, `raw_question`, `input_language`, `english_question`, `translation_status`, `intent_json`, `authority_id`, `draft_text`, `draft_language`, `english_draft_text`, `status`, `filed_at`, `due_date`, `first_appeal_draft`, `response_json` (PIO reply + analysis), `appeal_filing_json` (filed First Appeal) | Primary RTI lifecycle record |
 | `documents` | `id`, `rti_id`, `filename`, `size_bytes`, `category`, `purpose`, `storage_url` | Supporting annexures & BPL proof |
 | `payments` | `id`, `rti_id`, `amount_inr`, `status`, `transaction_ref`, `paid_at` | ₹10 statutory fee or ₹0 exemption record |
 | `status_history` | `id`, `rti_id`, `label`, `detail`, `kind`, `event_date` | Chronological audit & status timeline |
-| `POST /api/rti/analyze` | `{ raw_question, existing_request_id?, input_language? }` → `RTIRequest` | Translates Hindi/Kannada to English (Sarvam, best effort), then runs intent, suitability (incl. mixed split), and authority matching on the RTI part |
+| `POST /api/rti/analyze` | `{ raw_question, existing_request_id?, input_language? }` → `RTIRequest` | Translates Hindi/Kannada to English first (Sarvam, else the stored translation of a built-in example; otherwise `503` with a clear message — never analyzed untranslated), then runs intent, suitability (incl. mixed split), and authority matching on the RTI part |
 | `POST /api/language/transcribe` | `{ audioBase64, mimeType, language }` → `{ transcript, language }` | Sarvam speech-to-text (`saaras:v4`, < 30 s); `503` without `SARVAM_API_KEY` |
 | `POST /api/language/translate` | `{ text, source, target }` → `{ translatedText }` | Sarvam text translation (`sarvam-translate:v1`) |
 | `POST /api/rti/:id/draft` | `{ authority_id, regenerate? }` → `{ draftText, draftSummary }` | Generates/regenerates Section 6 draft (LLM or template) |
-| `POST /api/rti/:id/draft/translate` | `{ language: 'en' \| 'hi' \| 'kn' }` → `RTIRequest` | Translates the English draft via Sarvam (paragraph chunks ≤ 1,800 chars) or restores English; `503` without `SARVAM_API_KEY` |
+| `POST /api/rti/:id/draft/translate` | `{ language: 'en' \| 'hi' \| 'kn' }` → `RTIRequest` | Makes a read-only reading copy of the English draft via Sarvam (paragraph chunks ≤ 1,800 chars) or restores English; `503` without `SARVAM_API_KEY`. `PUT /draft` returns `409` while a reading copy is shown; checks, ready, submit and appeals always use `englishDraftText` |
 | `POST /api/rti/:id/documents` | `{ name, sizeBytes, category, purpose? }` → `RTIRequest` | Saves supporting document metadata |
 | `POST /api/rti/:id/validate` | `{ draftText }` → `QualityCheckItem[]` | Executes all 5 statutory pre-filing checks |
 | `PUT /api/rti/:id/applicant` | `{ name, email, mobile, otp }` → `RTIRequest` | Verifies OTP (`123456` in demo) & saves applicant |
 | `POST /api/rti/:id/payment` | `{ simulateResult: 'SUCCESS' \| 'FAILED' }` | Records statutory fee payment or simulated failure |
 | `POST /api/rti/:id/submit` | `{ confirmed: true }` → `RTIRequest` | Issues `RTI/YYYY/NNNNN`, sets 30-day `dueDate`, appends timeline |
-| `POST /api/rti/:id/appeal` | `{ firstAppealDraft }` → `RTIRequest` | Saves/updates Section 19(1) First Appeal for overdue RTI |
+| `POST /api/rti/:id/appeal` | `{ firstAppealDraft }` → `RTIRequest` | Saves/updates Section 19(1) First Appeal for overdue RTI or one with an incomplete reply |
+| `POST /api/rti/:id/appeal/check` | `{ appealText? }` → `AppealCheckItem[]` | First Appeal checks (addressed, application, grounds, relief, content — blocking; timeliness — advisory) |
+| `POST /api/rti/:id/appeal/file` | `{ confirmed: true }` → `RTIRequest` | Files the saved appeal: `FA/YYYY/NNNNN`, `decisionDueBy` = +30 days, `APPEAL_FILED`, timeline event; `400` if unconfirmed, unsaved, or a blocking check fails; `409` if already filed (also for `POST /appeal`) |
+| `POST /api/responses/:id` | `{ fileName, receivedOn, text, pageCount? }` → `RTIRequest` | Records the PIO reply (text extracted in the browser), translates Hindi/Kannada via Sarvam (best effort), analyzes it, sets `RESPONSE_RECEIVED` (keeps `APPEAL_FILED` once an appeal is filed); `400` if not filed, text under 40 characters, or the date is in the future / before filing |
+| `POST /api/responses/import` | `{ applicationText, filedOn, registrationNumber?, fileName? }` → `RTIRequest` | Imports an RTI filed outside the app as `SUBMITTED` (or `OVERDUE` if 30 days have passed); `409` on a duplicate registration number |
 
 ---
 

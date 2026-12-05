@@ -1,4 +1,5 @@
 import os
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -267,15 +268,84 @@ def test_mixed_request_is_split_and_grievance_can_be_removed():
     assert d2["suitability"]["isSuitable"] is True
 
 
-def test_kannada_input_without_translation_uses_builtin_vocabulary():
+def test_kannada_example_is_analyzed_from_its_english_translation():
+    # Without SARVAM_API_KEY the built-in example uses its stored English translation.
     r = client.post("/api/rti/analyze", json={"raw_question": MIXED_KN, "input_language": "kn"})
     d = r.json()
+    assert d["rawQuestion"] == MIXED_KN  # the citizen still sees their Kannada text
     assert d["intent"]["language"] == "kn"
     assert d["inputLanguage"] == "kn"
-    assert d["translationStatus"] == "unavailable"
-    assert d["englishQuestion"] is None
+    assert d["translationStatus"] == "translated"
+    assert d["englishQuestion"].startswith("The streetlights in our locality")
     assert d["suitability"]["route"] == "mixed"
     assert d["authorityMatch"]["recommended"]["id"] == "municipal"
+    # The application is drafted in English only.
+    assert not any("ಀ" <= ch <= "೿" for ch in d["draftText"])
+
+
+def test_untranslatable_question_is_refused_instead_of_misrouted():
+    r = client.post(
+        "/api/rti/analyze",
+        json={"raw_question": "ನಮ್ಮ ಗ್ರಾಮ ಪಂಚಾಯಿತಿಯ 2024-25 ರ ಖರ್ಚಿನ ವಿವರ ನೀಡಿ.", "input_language": "kn"},
+    )
+    assert r.status_code == 503
+    assert "translated to English" in r.json()["detail"]
+
+
+def test_every_topic_routes_to_its_own_department():
+    """Requests outside health must not fall back to the Ministry of Health."""
+    cases = {
+        "Provide the list of MGNREGA works sanctioned in my gram panchayat and the wages paid in 2024-25.": "state-rdpr",
+        "Provide the number of driving licence applications pending at the RTO in Mysuru.": "state-transport",
+        "Provide copies of the inspection reports of the water treatment plant supplying drinking water to Ward 5.": "state-water",
+        "Provide details of LPG subsidy paid to beneficiaries under Ujjwala Yojana in 2024.": "mopng",
+        "Provide the answer key and cut-off marks for the UPSC civil services preliminary examination 2025.": "upsc",
+        "Provide data on anganwadi centres functioning in Tumakuru district and funds released in 2024.": "state-wcd",
+        "Provide the list of protected monuments in Hampi and conservation expenditure for 2024-25.": "asi",
+        "Provide copies of the crop insurance claims rejected under PMFBY in 2024.": "agriculture",
+        "Provide the list of trains cancelled at Mysuru station in 2025.": "railways",
+        "Provide the passport application status records.": "mea",
+        "Provide the number of teachers appointed in government schools in Kalaburagi in 2024.": "state-education",
+    }
+    for question, expected in cases.items():
+        d = client.post("/api/rti/analyze", json={"raw_question": question}).json()
+        assert d["authorityMatch"]["recommended"]["id"] == expected, question
+    d = client.post("/api/rti/analyze", json={"raw_question": "Provide the list of trains cancelled at Mysuru station in 2025."}).json()
+    assert d["intent"]["level"] == "Central"  # railways are Central wherever the station is
+    d = client.post(
+        "/api/rti/analyze", json={"raw_question": "How many passport applications are pending at the Bengaluru passport office?"}
+    ).json()
+    assert d["authorityMatch"]["recommended"]["id"] == "mea"
+    assert d["intent"]["level"] == "Central"  # passports are Central even though Bengaluru is named
+    assert d["authorityMatch"]["recommended"]["confidenceLabel"] != "LOW CONFIDENCE"
+
+
+def test_unrecognised_department_is_not_guessed():
+    d = client.post(
+        "/api/rti/analyze", json={"raw_question": "Provide copies of the records of the meeting held on 12 March 2025."}
+    ).json()
+    rec = d["authorityMatch"]["recommended"]
+    assert rec["id"] == "unidentified"
+    assert rec["confidenceLabel"] == "LOW CONFIDENCE"
+    assert d["authorityMatch"]["alternatives"] == []
+
+
+def test_topic_scoring_prefers_the_most_specific_topic():
+    from app.services.rules import rank_topics
+
+    assert rank_topics("details of old age pension sanctioned")[0]["tag"] == "Social welfare"
+    assert rank_topics("my pf withdrawal and pension claim")[0]["tag"] == "Provident fund"
+    # The generic governance topic only wins when nothing else matches.
+    assert rank_topics("rti application for drinking water supply records")[0]["tag"] == "Water resources"
+    assert rank_topics("status of my rti application")[0]["tag"] == "Governance and public grievances"
+
+
+def test_generated_frontend_registry_is_up_to_date():
+    from scripts.export_registry import TS_PATH, render_ts
+
+    assert TS_PATH.read_text(encoding="utf-8") == render_ts(), (
+        "frontend/src/data/registry.generated.ts is stale: run `python -m scripts.export_registry` in backend/"
+    )
 
 
 def test_hindi_input_is_translated_to_english_when_sarvam_is_configured(monkeypatch):
@@ -487,6 +557,12 @@ def test_draft_translation_endpoint(monkeypatch):
     assert d["draftLanguage"] == "hi"
     assert d["englishDraftText"] == english
     assert d["draftText"].startswith("अनुवाद")
+    # The Hindi text is a reading copy: checks run on the English letter, and it cannot be edited.
+    assert all(c["passed"] for c in d["qualityChecks"] if c["id"] != "jurisdiction")
+    assert client.put(f"/api/rti/{rti_id}/draft", json={"draftText": "बदला हुआ"}).status_code == 409
+    checks = client.post(f"/api/rti/{rti_id}/validate", json={"draftText": "बदला हुआ"}).json()
+    assert all(c["passed"] for c in checks if c["id"] != "jurisdiction")
+    assert client.get(f"/api/rti/{rti_id}").json()["draftText"].startswith("अनुवाद")
     assert calls and all(src == "en" and tgt == "hi" and n <= sarvam.TRANSLATE_CHUNK_CHARS for src, tgt, n in calls)
 
     # Switching back restores the English letter without another call
@@ -515,3 +591,257 @@ def test_document_purpose_is_saved():
         json={"name": "bpl.pdf", "sizeBytes": 2048, "category": "BPL_PROOF", "purpose": "bpl-proof"},
     ).json()
     assert d["documents"][0]["purpose"] == "bpl-proof"
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: reply analysis (9), evidence-backed appeals (10), financial dashboard (11)
+# ---------------------------------------------------------------------------
+
+import re as _re  # noqa: E402
+
+_FIXTURES = (Path(__file__).parents[2] / "frontend/src/engine/__tests__/fixtures/responseFixtures.ts").read_text(
+    encoding="utf-8"
+)
+ROAD_APPLICATION = _re.search(r"ROAD_APPLICATION = `(.*?)`;", _FIXTURES, _re.S).group(1)
+ROAD_RESPONSE = _re.search(r"ROAD_RESPONSE = `(.*?)`;", _FIXTURES, _re.S).group(1)
+
+
+def test_reply_analysis_matches_the_brief_example():
+    from app.services.response_analysis import analyze_response
+
+    a = analyze_response(ROAD_APPLICATION, ROAD_RESPONSE, "2026-02-12", filed_on="2026-01-02")
+    assert [(i["assessment"], i["responseSummary"]) for i in a["items"]] == [
+        ("answered", "₹48 lakh"),
+        ("answered", "Provided"),
+        ("missing", "Not enclosed"),
+        ("missing", "Not addressed"),
+        ("incomplete", "Partial figures provided"),
+        ("follow_up", "Referred to another office"),
+    ]
+    metrics = {m["key"]: (m["amountInr"], m["source"]) for m in a["financials"]["metrics"]}
+    assert metrics["sanctioned"] == (4800000, "stated")
+    assert metrics["released"] == (4200000, "stated")
+    assert metrics["expenditure"] == (3850000, "stated")
+    assert metrics["remaining"] == (950000, "computed")
+    assert {d["label"]: d["status"] for d in a["financials"]["documents"]}[
+        "Quality inspection report for the road resurfacing work"
+    ] == "Not provided"
+    assert a["daysLate"] == 11 and a["appealDeadline"] == "2026-03-14"
+    assert [g["kind"] for g in a["grounds"]] == ["late_response", "missing_document", "missing_document", "partial", "referred"]
+
+
+def test_refusals_and_exemptions_become_reviewable_grounds():
+    from app.services.response_analysis import analyze_response
+
+    application = "1. Copies of the inspection reports of the hospital for 2025.\n2. The list of doctors posted at the hospital in 2025."
+    reply = (
+        "Point 1: The inspection reports cannot be provided.\n"
+        "Point 2: The information is exempt under Section 8(1)(j) of the RTI Act as it is personal information."
+    )
+    a = analyze_response(application, reply, "2026-01-20", filed_on="2026-01-01")
+    assert [i["assessment"] for i in a["items"]] == ["refused", "refused"]
+    assert a["items"][1]["exemptionCited"] == "Section 8(1)(j)"
+    grounds = {g["kind"]: g for g in a["grounds"]}
+    assert grounds["unexplained_refusal"]["suggested"] is True
+    assert "7(8)" in grounds["unexplained_refusal"]["provision"]
+    assert grounds["exemption_claimed"]["suggested"] is False
+    assert a["daysLate"] == 0
+
+
+def test_unnumbered_reply_is_matched_sentence_by_sentence():
+    from app.services.response_analysis import analyze_response
+
+    application = (
+        "1. The total budget sanctioned for streetlight maintenance in Ward 5 during 2024-25.\n"
+        "2. A copy of the maintenance contract for streetlights in Ward 5."
+    )
+    reply = (
+        "With reference to your application, an amount of Rs. 12,50,000/- was sanctioned for streetlight maintenance "
+        "in Ward 5 for 2024-25. The maintenance contract for Ward 5 streetlights is enclosed as Annexure-A."
+    )
+    a = analyze_response(application, reply, "2026-01-10")
+    assert a["pointWise"] is False
+    assert [(i["assessment"], i["responseSummary"]) for i in a["items"]] == [
+        ("answered", "₹12.5 lakh"),
+        ("answered", "Copy enclosed"),
+    ]
+    assert a["grounds"] == []
+
+
+def test_unrelated_reply_is_flagged():
+    from app.services.response_analysis import analyze_response
+
+    application = "1. The total budget sanctioned for road resurfacing in Ward 12.\n2. A copy of the completion certificate for the road work."
+    reply = "Your request regarding pension arrears of the retired teacher has been noted and forwarded for verification of service book entries."
+    a = analyze_response(application, reply, "2026-01-10")
+    assert a["isLikelyUnrelated"] is True
+    assert a["grounds"][0]["kind"] == "unrelated"
+
+
+def test_financial_figures_are_labelled_by_nearby_words():
+    from app.services.response_analysis import extract_financials, format_inr
+
+    text = (
+        "The sanctioned amount is Rs. 2.5 crore and the amount released is Rs. 3 crore. "
+        "Total expenditure incurred: Rs 3,10,00,000/-. The applicant paid the RTI fee of Rs. 10."
+    )
+    f = extract_financials(text)
+    values = {m["key"]: m["amountInr"] for m in f["metrics"]}
+    assert values["sanctioned"] == 25000000
+    assert values["released"] == 30000000
+    assert values["expenditure"] == 31000000
+    assert len(f["flags"]) == 3  # spent > released, released > sanctioned, spent > sanctioned
+    assert format_inr(31000000) == "₹3,10,00,000"
+
+
+def _filed_request() -> int:
+    r = client.post("/api/rti/analyze", json={"raw_question": "How much did the Ministry of Health spend on government hospitals in 2025?"})
+    rti_id = r.json()["id"]
+    client.put(f"/api/rti/{rti_id}/applicant", json={"name": "A", "email": "a@b.in", "mobile": "9999999999", "otp": "123456"})
+    client.post(f"/api/rti/{rti_id}/payment", json={"simulateResult": "SUCCESS"})
+    assert client.post(f"/api/rti/{rti_id}/submit", json={"confirmed": True}).status_code == 200
+    return rti_id
+
+
+def test_record_response_endpoint_and_validation():
+    draft_id = client.post("/api/rti/analyze", json={"raw_question": "How much did the Ministry of Health spend on government hospitals in 2025?"}).json()["id"]
+    resp = client.post(f"/api/responses/{draft_id}", json={"text": ROAD_RESPONSE, "receivedOn": "2026-01-10"})
+    assert resp.status_code == 400  # not filed yet
+
+    rti_id = _filed_request()
+    today = date.today()
+    assert client.post(f"/api/responses/{rti_id}", json={"text": "too short", "receivedOn": today.isoformat()}).status_code == 400
+    future = (today + timedelta(days=3)).isoformat()
+    assert client.post(f"/api/responses/{rti_id}", json={"text": ROAD_RESPONSE, "receivedOn": future}).status_code == 400
+
+    reply = (
+        "Point 1: The total budget sanctioned for government hospitals in 2025 was Rs. 120 crore.\n"
+        "Point 2: The category-wise breakup is being compiled and will be provided later.\n"
+        "Point 3: No reply.\n"
+        "Point 4: Copies of utilization certificates are enclosed as Annexure-A."
+    )
+    d = client.post(
+        f"/api/responses/{rti_id}",
+        json={"fileName": "reply.pdf", "text": reply, "receivedOn": today.isoformat(), "pageCount": 2},
+    ).json()
+    assert d["status"] == "RESPONSE_RECEIVED"
+    assert d["response"]["fileName"] == "reply.pdf"
+    assert d["response"]["translationStatus"] == "not_needed"
+    assessments = [i["assessment"] for i in d["response"]["analysis"]["items"]]
+    assert assessments == ["answered", "incomplete", "missing", "answered"]
+    assert d["firstAppealDraft"] is None
+    assert any(e["label"] == "PIO Reply Received" for e in d["timeline"])
+
+    # Saving the evidence-backed appeal moves it to APPEAL_PREPARED and keeps the reply
+    saved = client.post(f"/api/rti/{rti_id}/appeal", json={"firstAppealDraft": "First Appeal text"}).json()
+    assert saved["status"] == "APPEAL_PREPARED"
+    assert saved["response"]["analysis"]["counts"]["missing"] == 1
+
+
+def test_hindi_reply_is_translated_before_analysis(monkeypatch):
+    from app.services import sarvam
+
+    rti_id = _filed_request()
+    monkeypatch.setattr(sarvam, "is_configured", lambda: True)
+    monkeypatch.setattr(
+        sarvam,
+        "translate_long",
+        lambda text, source, target: "Point 1: The total budget sanctioned for hospitals in 2025 was Rs. 120 crore.\nPoint 2: No reply.",
+    )
+    d = client.post(
+        f"/api/responses/{rti_id}",
+        json={"text": "बिंदु 1: वर्ष 2025 में अस्पतालों के लिए कुल स्वीकृत बजट 120 करोड़ रुपये था। बिंदु 2: कोई उत्तर नहीं।", "receivedOn": date.today().isoformat()},
+    ).json()
+    assert d["response"]["language"] == "hi"
+    assert d["response"]["translationStatus"] == "translated"
+    assert d["response"]["analysis"]["items"][0]["responseSummary"] == "₹120 crore"
+
+
+def test_import_filed_request_then_record_reply():
+    filed = (date.today() - timedelta(days=45)).isoformat()
+    r = client.post(
+        "/api/responses/import",
+        json={"applicationText": ROAD_APPLICATION, "filedOn": filed, "registrationNumber": "MCB/R/2026/00077", "fileName": "app.pdf"},
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["status"] == "OVERDUE"  # filed 45 days ago with no reply yet
+    assert d["registrationNumber"] == "MCB/R/2026/00077"
+    assert d["dueDate"] == (date.fromisoformat(filed) + timedelta(days=30)).isoformat()
+
+    dup = client.post("/api/responses/import", json={"applicationText": ROAD_APPLICATION, "filedOn": filed, "registrationNumber": "MCB/R/2026/00077"})
+    assert dup.status_code == 409
+    future = client.post("/api/responses/import", json={"applicationText": ROAD_APPLICATION, "filedOn": (date.today() + timedelta(days=1)).isoformat()})
+    assert future.status_code == 400
+
+    reply = client.post(f"/api/responses/{d['id']}", json={"text": ROAD_RESPONSE, "receivedOn": date.today().isoformat()}).json()
+    analysis = reply["response"]["analysis"]
+    assert analysis["daysLate"] == 15
+    assert analysis["counts"] == {"answered": 2, "incomplete": 1, "missing": 2, "follow_up": 1, "refused": 0}
+    assert analysis["financials"]["metrics"][0]["key"] == "sanctioned"
+
+
+def test_appeal_is_reviewed_then_filed_once():
+    filed = (date.today() - timedelta(days=40)).isoformat()
+    d = client.post(
+        "/api/responses/import",
+        json={"applicationText": ROAD_APPLICATION, "filedOn": filed, "registrationNumber": "MCB/R/2026/00088"},
+    ).json()
+    rti_id = d["id"]
+    client.post(f"/api/responses/{rti_id}", json={"text": ROAD_RESPONSE, "receivedOn": date.today().isoformat()})
+
+    # Filing needs a saved appeal
+    assert client.post(f"/api/rti/{rti_id}/appeal/file", json={"confirmed": True}).status_code == 400
+
+    weak = "Please give me the information."
+    checks = {c["id"]: c for c in client.post(f"/api/rti/{rti_id}/appeal/check", json={"appealText": weak}).json()}
+    assert not checks["addressed"]["passed"] and checks["addressed"]["blocking"]
+    assert not checks["grounds"]["passed"] and not checks["relief"]["passed"]
+    assert checks["timeliness"]["passed"] and not checks["timeliness"]["blocking"]
+
+    client.post(f"/api/rti/{rti_id}/appeal", json={"firstAppealDraft": weak})
+    blocked = client.post(f"/api/rti/{rti_id}/appeal/file", json={"confirmed": True})
+    assert blocked.status_code == 400 and "Addressed to the First Appellate Authority" in blocked.json()["detail"]
+
+    appeal = (
+        "To,\nThe First Appellate Authority, Municipal Corporation.\n\n"
+        "Subject: First Appeal under Section 19(1) of the Right to Information Act, 2005\n"
+        "Reference: RTI Registration No. MCB/R/2026/00088\n\n"
+        "2. Grounds of Appeal:\n   Point 3 — the quality inspection report was not enclosed (Section 7(1)).\n\n"
+        "3. Relief / Prayer Sought:\n   Direct the PIO to provide certified copies of the report free of charge.\n"
+    )
+    client.post(f"/api/rti/{rti_id}/appeal", json={"firstAppealDraft": appeal})
+    checks = client.post(f"/api/rti/{rti_id}/appeal/check", json={}).json()
+    assert all(c["passed"] for c in checks), checks
+
+    assert client.post(f"/api/rti/{rti_id}/appeal/file", json={"confirmed": False}).status_code == 400
+    filed_appeal = client.post(f"/api/rti/{rti_id}/appeal/file", json={"confirmed": True}).json()
+    assert filed_appeal["status"] == "APPEAL_FILED"
+    filing = filed_appeal["appealFiling"]
+    assert filing["reference"] == f"FA/{date.today().year}/{rti_id:05d}"
+    assert filing["basis"] == "reply"
+    assert filing["decisionDueBy"] == (date.today() + timedelta(days=30)).isoformat()
+    assert filed_appeal["timeline"][-1]["label"].startswith("First Appeal Filed")
+
+    # Filed once: no second filing, no edits
+    assert client.post(f"/api/rti/{rti_id}/appeal/file", json={"confirmed": True}).status_code == 409
+    assert client.post(f"/api/rti/{rti_id}/appeal", json={"firstAppealDraft": appeal + "x"}).status_code == 409
+    # A later reply is still analyzed, but the filed appeal stands
+    again = client.post(f"/api/responses/{rti_id}", json={"text": ROAD_RESPONSE, "receivedOn": date.today().isoformat()}).json()
+    assert again["status"] == "APPEAL_FILED" and again["firstAppealDraft"] == appeal
+
+
+def test_appeal_content_check_accepts_dates_durations_and_file_names():
+    from app.services.appeal_checks import check_first_appeal
+
+    text = (
+        "To, The First Appellate Authority, Municipal Corporation, City Office.\n"
+        "Subject: First Appeal against RTI application number MCB/R/2026/00088.\n"
+        "Grounds of Appeal: the reply in reply.pdf gave payments of Rs. 20 lakh on 15.06.2025 "
+        "but left points 3 and 4 unanswered, contrary to Section 7(1) of the RTI Act, 2005, "
+        "within the 30-day limit.\n"
+        "Relief / Prayer Sought: direct the PIO to provide the information free of charge."
+    )
+    checks = {c["id"]: c for c in check_first_appeal(text, "MCB/R/2026/00088", None, "2026-01-01")}
+    assert checks["content"]["passed"], checks["content"]["fixHint"]
+    assert all(c["passed"] for c in checks.values())
