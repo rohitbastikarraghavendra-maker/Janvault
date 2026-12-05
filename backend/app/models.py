@@ -32,6 +32,9 @@ class RTIRecord(Base):
     user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     registration_number: Mapped[Optional[str]] = mapped_column(String(40), unique=True, nullable=True)
     raw_question: Mapped[str] = mapped_column(Text, nullable=False)
+    input_language: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    english_question: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    translation_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     intent_json: Mapped[str] = mapped_column(Text, nullable=False)
     suitability_json: Mapped[str] = mapped_column(Text, nullable=False)
     authority_match_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -45,6 +48,8 @@ class RTIRecord(Base):
     filed_at: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     due_date: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     first_appeal_draft: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    draft_language: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    english_draft_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user: Mapped[Optional[User]] = relationship("User", back_populates="rti_records")
     documents: Mapped[List["Document"]] = relationship(
@@ -68,6 +73,7 @@ class Document(Base):
     category: Mapped[str] = mapped_column(String(32), nullable=False)
     storage_url: Mapped[str] = mapped_column(String(500), nullable=False)
     uploaded_at: Mapped[str] = mapped_column(String(20), nullable=False)
+    purpose: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     rti: Mapped[RTIRecord] = relationship("RTIRecord", back_populates="documents")
 

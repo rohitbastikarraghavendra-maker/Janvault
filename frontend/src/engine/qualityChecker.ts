@@ -1,5 +1,24 @@
 import { getAuthorityById } from '../data/authorities';
 import type { IntentSignals, QualityCheckItem } from '../types/rti';
+import { findOffensiveTerms, offensiveLanguageMessage } from './moderation';
+
+/** Record / request words for drafts translated into Hindi or Kannada. */
+const INDIC_RECORD_TERMS = [
+  'जानकारी', 'सूचना', 'प्रति', 'प्रतियां', 'प्रतियाँ', 'विवरण', 'रिकॉर्ड', 'अभिलेख', 'बजट', 'व्यय', 'खर्च', 'सूची', 'दस्तावेज', 'स्थिति',
+  'ಮಾಹಿತಿ', 'ಪ್ರತಿ', 'ವಿವರ', 'ದಾಖಲೆ', 'ಬಜೆಟ್', 'ವೆಚ್ಚ', 'ಪಟ್ಟಿ', 'ಸ್ಥಿತಿ', 'ಅನುದಾನ',
+];
+const INDIC_REQUEST_TERMS = [
+  'प्रदान', 'उपलब्ध', 'दें', 'दीजिए', 'कराएं', 'कराया', 'अनुरोध', 'मांग',
+  'ಒದಗಿಸ', 'ನೀಡ', 'ಕೋರು', 'ವಿನಂತಿ',
+];
+
+/** True when most letters are Devanagari or Kannada (e.g. a translated draft). */
+export function isIndicScriptText(text: string): boolean {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.length === 0) return false;
+  const indic = letters.filter((ch) => /[ऀ-ॿಀ-೿]/.test(ch)).length;
+  return indic / letters.length > 0.5;
+}
 
 const REQUEST_VERB_TERMS = [
   'request',
@@ -92,6 +111,9 @@ const KNOWN_ZERO_VOWEL_ACRONYMS = new Set([
   'smt',
   'shri',
 ]);
+
+// Consonant clusters that occur in ordinary English words
+const ENGLISH_CLUSTER_RE = /ngths?|ghts?|tch|sch|chr|phr|thr|shr|str|spr|scr|spl|nds|nts|rds|rts|lds|lts|cts|pts|sts|mps|nks|rths?|ncts?/g;
 
 // Real English/Indian words containing 4+ consecutive consonants
 const ALLOWED_CONSONANT_CLUSTER_WORDS = new Set([
@@ -192,6 +214,12 @@ const POINT_RECORD_TERMS = [
   'data',
   'status',
   'accounts',
+  'designation',
+  'investigation',
+  'how much',
+  'how many',
+  'number of',
+  'amount',
 ];
 
 function extractDomainTerms(
@@ -220,7 +248,7 @@ function extractDomainTerms(
   return Array.from(new Set(words.filter((w) => !stop.has(w))));
 }
 
-function findGibberishToken(trimmed: string): string | null {
+export function findGibberishToken(trimmed: string): string | null {
   const rawTokens = trimmed.split(/\s+/);
 
   for (const rawToken of rawTokens) {
@@ -245,8 +273,8 @@ function findGibberishToken(trimmed: string): string | null {
 
     const subTokens = clean.split(/[./\\]+/).filter(Boolean);
     for (const sub of subTokens) {
-      // Skip pure Devanagari / Unicode tokens or pure numbers/dates
-      if (/^[\u0900-\u097F]+$/.test(sub)) continue;
+      // Skip pure Devanagari / Kannada tokens or pure numbers/dates
+      if (/^[\u0900-\u097F\u0C80-\u0CFF]+$/.test(sub)) continue;
       if (/^[\d\-–(),/]+$/.test(sub)) continue;
       if (/^\d+\([a-z0-9]+\)$/i.test(sub)) continue;
 
@@ -284,9 +312,11 @@ function findGibberishToken(trimmed: string): string | null {
           return stripped;
         }
 
-        // 4+ consecutive consonants (excluding allowlisted real words)
+        // 4+ consecutive consonants (excluding allowlisted real words). Common English
+        // clusters (ght, tch, str, ngth, -nts …) are collapsed first so plurals such as
+        // "thoughts", "nights", or "weights" are not mistaken for gibberish.
         if (
-          /[bcdfghjklmnpqrstvwxz]{4,}/i.test(lower) &&
+          /[bcdfghjklmnpqrstvwxz]{4,}/i.test(lower.replace(ENGLISH_CLUSTER_RE, 'a')) &&
           !ALLOWED_CONSONANT_CLUSTER_WORDS.has(lower) &&
           stripped !== stripped.toUpperCase()
         ) {
@@ -323,6 +353,12 @@ function findContentIntegrityIssue(
   const badToken = findGibberishToken(trimmed);
   if (badToken) {
     return `Unrecognized or garbled text detected ("${badToken}"). Remove random characters and keep wording clear.`;
+  }
+
+  // The line-by-line structure checks below use English record vocabulary; a draft
+  // translated into Hindi or Kannada is checked for spam, gibberish, and abuse only.
+  if (isIndicScriptText(trimmed)) {
+    return null;
   }
 
   const lines = trimmed
@@ -404,10 +440,17 @@ export function runQualityChecks(params: {
   const authorityExists = Boolean(selectedAuthorityId && authority);
   const jurisdictionDetermined = intent.level === 'Central' || intent.level === 'State';
 
-  const hasRequestVerb = REQUEST_VERB_TERMS.some((verb) => lower.includes(verb));
-  const hasRecordTerm = RECORD_SEEKING_TERMS.some((term) => lower.includes(term));
+  const indic = isIndicScriptText(trimmed);
+  const hasRequestVerb =
+    REQUEST_VERB_TERMS.some((verb) => lower.includes(verb)) ||
+    (indic && INDIC_REQUEST_TERMS.some((verb) => trimmed.includes(verb)));
+  const hasRecordTerm =
+    RECORD_SEEKING_TERMS.some((term) => lower.includes(term)) ||
+    (indic && INDIC_RECORD_TERMS.some((term) => trimmed.includes(term)));
   const hasBareDemand = BARE_DEMAND_RE.test(trimmed);
-  const clearlyAsksInformation = hasRequestVerb && hasRecordTerm && !hasBareDemand;
+  const offensiveTerms = findOffensiveTerms(trimmed);
+  const clearlyAsksInformation =
+    hasRequestVerb && hasRecordTerm && !hasBareDemand && offensiveTerms.length === 0;
 
   const hasPeriodOrYear =
     Boolean(intent.period) || /\b20\d{2}(\s*[-–]\s*\d{2,4})?\b/.test(trimmed);
@@ -450,7 +493,9 @@ export function runQualityChecks(params: {
       passed: clearlyAsksInformation,
       fixHint: clearlyAsksInformation
         ? undefined
-        : 'Use formal request wording for specific records, budgets, copies, or approvals without repair demands or complaints.',
+        : offensiveTerms.length > 0
+          ? offensiveLanguageMessage(offensiveTerms)
+          : 'Use formal request wording for specific records, budgets, copies, or approvals without repair demands or complaints.',
     },
     {
       id: 'specificity',
@@ -472,4 +517,20 @@ export function runQualityChecks(params: {
         : `Shorten the draft to 3,000 characters or move extra detail to annexures (currently ${draftText.length} characters).`,
     },
   ];
+}
+
+export interface DraftContentReview {
+  offensiveTerms: string[];
+  gibberishToken: string | null;
+}
+
+/** Quick check run when the citizen clicks Next on the draft: abusive words and garbled text. */
+export function reviewDraftContent(draftText: string): DraftContentReview {
+  const trimmed = draftText.trim();
+  const spam = trimmed.match(REPEATED_CHAR_SPAM_RE)?.[0];
+  const placeholder = trimmed.match(GIBBERISH_OR_PLACEHOLDER_RE)?.[0];
+  return {
+    offensiveTerms: findOffensiveTerms(trimmed),
+    gibberishToken: spam ?? placeholder ?? findGibberishToken(trimmed),
+  };
 }

@@ -7,24 +7,44 @@ class IntentSignalsSchema(BaseModel):
     subject: str
     level: Literal["Central", "State", "Unknown"]
     stateName: Optional[str] = None
-    language: Literal["en", "hi", "mixed"]
+    language: Literal["en", "hi", "kn", "mixed"]
     period: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
     isActionOrRepairRequest: bool = False
+
+
+InputLanguage = Literal["en", "hi", "kn"]
+
+
+class GrievanceContactSchema(BaseModel):
+    authorityName: str
+    ministry: str
+    department: str
+    level: Literal["Central", "State"]
 
 
 class GrievanceGuidanceSchema(BaseModel):
     portalName: str
     portalUrl: str
     reframeSuggestion: str
+    contact: Optional[GrievanceContactSchema] = None
+
+
+class RequestSegmentSchema(BaseModel):
+    text: str
+    kind: Literal["rti", "grievance", "context"]
+    signals: List[str] = Field(default_factory=list)
 
 
 class SuitabilityResultSchema(BaseModel):
     isSuitable: bool
-    route: Literal["rti", "grievance"]
+    route: Literal["rti", "grievance", "mixed"]
     headline: str
     explanation: str
     grievanceGuidance: Optional[GrievanceGuidanceSchema] = None
+    segments: Optional[List[RequestSegmentSchema]] = None
+    rtiPortion: Optional[str] = None
+    grievancePortion: Optional[str] = None
 
 
 class AuthorityCandidateSchema(BaseModel):
@@ -36,6 +56,9 @@ class AuthorityCandidateSchema(BaseModel):
     pioAddress: str
     faaTitle: str
     description: str
+    # Defaults keep records stored before these fields existed readable.
+    ministry: str = ""
+    department: str = ""
     score: int
     confidenceLabel: Literal["HIGH CONFIDENCE", "MODERATE CONFIDENCE", "LOW CONFIDENCE"]
     rationale: str
@@ -80,6 +103,7 @@ class RTIDocumentSchema(BaseModel):
     sizeBytes: int
     category: Literal["BPL_PROOF", "ANNEXURE"]
     uploadedAt: str
+    purpose: Optional[str] = None
 
 
 class RTIPaymentSchema(BaseModel):
@@ -101,6 +125,9 @@ class RTIRequestOut(BaseModel):
     id: int
     registrationNumber: Optional[str] = None
     rawQuestion: str
+    inputLanguage: Optional[InputLanguage] = None
+    englishQuestion: Optional[str] = None
+    translationStatus: Optional[Literal["not_needed", "translated", "unavailable"]] = None
     intent: IntentSignalsSchema
     suitability: SuitabilityResultSchema
     authorityMatch: Optional[AuthorityMatchResultSchema] = None
@@ -118,11 +145,39 @@ class RTIRequestOut(BaseModel):
     dueDate: Optional[str] = None
     timeline: List[StatusEventSchema] = Field(default_factory=list)
     firstAppealDraft: Optional[str] = None
+    draftLanguage: Optional[InputLanguage] = None
+    englishDraftText: Optional[str] = None
 
 
 class AnalyzeRequestIn(BaseModel):
     raw_question: str = Field(..., min_length=1)
     existing_request_id: Optional[int] = None
+    input_language: Optional[InputLanguage] = None
+
+
+class LanguageStatusOut(BaseModel):
+    sarvamConfigured: bool
+
+
+class TranscribeIn(BaseModel):
+    audioBase64: str = Field(..., min_length=1)
+    mimeType: str = "audio/webm"
+    language: Optional[InputLanguage] = None
+
+
+class TranscribeOut(BaseModel):
+    transcript: str
+    language: Optional[InputLanguage] = None
+
+
+class TranslateIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+    source: InputLanguage
+    target: InputLanguage = "en"
+
+
+class TranslateOut(BaseModel):
+    translatedText: str
 
 
 class DraftGenerateIn(BaseModel):
@@ -132,6 +187,10 @@ class DraftGenerateIn(BaseModel):
 
 class DraftUpdateIn(BaseModel):
     draftText: str
+
+
+class DraftTranslateIn(BaseModel):
+    language: InputLanguage
 
 
 class ValidateDraftIn(BaseModel):
@@ -150,6 +209,7 @@ class DocumentCreateIn(BaseModel):
     name: str
     sizeBytes: int
     category: Literal["BPL_PROOF", "ANNEXURE"]
+    purpose: Optional[str] = Field(default=None, max_length=64)
 
 
 class PaymentSimulateIn(BaseModel):

@@ -1,16 +1,30 @@
-import { useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
+  Circle,
   FileText,
+  Paperclip,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { FilingStepper } from '../components/FilingStepper';
 import { useRTI } from '../context/RTIContext';
+import {
+  isSuggestionAttached,
+  suggestDocuments,
+  type DocumentSuggestion,
+} from '../engine/documentAdvisor';
 import type { RTIDocument } from '../types/rti';
+
+const REQUIREMENT_LABEL: Record<DocumentSuggestion['requirement'], string> = {
+  required: 'Required',
+  recommended: 'Recommended',
+  optional: 'Optional',
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -25,7 +39,9 @@ export function FilingDocumentsPage() {
 
   const request = requests.find((r) => r.id === Number(id)) ?? null;
   const [category, setCategory] = useState<RTIDocument['category']>('ANNEXURE');
+  const [purpose, setPurpose] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (loading) {
     return (
@@ -51,12 +67,25 @@ export function FilingDocumentsPage() {
           name: file.name,
           sizeBytes: file.size || 1024,
           category,
+          ...(purpose ? { purpose } : {}),
         });
       }
     } finally {
       setBusy(false);
+      setPurpose(undefined);
       e.target.value = '';
     }
+  };
+
+  const suggestions = suggestDocuments(request);
+  const missingRequired = suggestions.filter(
+    (s) => s.requirement === 'required' && !isSuggestionAttached(s, request.documents)
+  );
+
+  const attachFor = (suggestion: DocumentSuggestion) => {
+    setCategory(suggestion.category);
+    setPurpose(suggestion.id);
+    fileInputRef.current?.click();
   };
 
   const handleRemove = async (docId: string) => {
@@ -90,6 +119,58 @@ export function FilingDocumentsPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start">
         {/* Left Dropzone & Attached List */}
         <div className="panel p-6 space-y-5 min-w-0">
+          {suggestions.length > 0 && (
+            <div>
+              <p className="section-label">SUGGESTED FOR THIS REQUEST</p>
+              <ul className="mt-2.5 space-y-2">
+                {suggestions.map((s) => {
+                  const attached = isSuggestionAttached(s, request.documents);
+                  return (
+                    <li
+                      key={s.id}
+                      className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 flex items-start justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {attached ? (
+                          <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle size={16} className="text-slate-300 dark:text-slate-600 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {s.title}{' '}
+                            <span
+                              className={
+                                s.requirement === 'required'
+                                  ? 'ml-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400'
+                                  : 'ml-1 text-[10px] font-bold uppercase tracking-wider text-slate-400'
+                              }
+                            >
+                              {REQUIREMENT_LABEL[s.requirement]}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{s.reason}</p>
+                        </div>
+                      </div>
+                      {!attached && (
+                        <button
+                          type="button"
+                          onClick={() => attachFor(s)}
+                          disabled={busy}
+                          aria-label={`Attach ${s.title}`}
+                          className="btn-secondary px-2.5 py-1.5 text-xs gap-1 shrink-0"
+                        >
+                          <Paperclip size={13} />
+                          Attach
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="section-label">DOCUMENT TYPE</p>
@@ -139,6 +220,7 @@ export function FilingDocumentsPage() {
               PDF, JPG, PNG, or TXT · Metadata saved locally in demo mode
             </p>
             <input
+              ref={fileInputRef}
               id="supporting-file-input"
               type="file"
               multiple
@@ -156,7 +238,9 @@ export function FilingDocumentsPage() {
             </p>
             {request.documents.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 rounded-lg border border-slate-200 dark:border-slate-800 p-4">
-                No documents attached. You can skip this step and continue directly to payment.
+                {missingRequired.length > 0
+                  ? 'No documents attached yet. Attach the required document above to continue.'
+                  : 'No documents attached. You can skip this step and continue directly to payment.'}
               </p>
             ) : (
               <ul className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
@@ -207,12 +291,18 @@ export function FilingDocumentsPage() {
             <button
               type="button"
               onClick={() => navigate(`/filing/${request.id}/payment`)}
+              disabled={missingRequired.length > 0}
               className="btn-primary gap-1.5"
             >
               Continue to payment
               <ArrowRight size={15} />
             </button>
           </div>
+          {missingRequired.length > 0 && (
+            <p className="text-xs text-red-600 dark:text-red-400">
+              Attach the required document first: {missingRequired.map((s) => s.title).join(', ')}.
+            </p>
+          )}
         </div>
 
         {/* Right Guidance Card */}

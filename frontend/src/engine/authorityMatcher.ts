@@ -5,6 +5,7 @@ import type {
   AuthorityRecord,
   IntentSignals,
 } from '../types/rti';
+import { containsTerm } from './textMatch';
 
 function getConfidenceLabel(
   score: number
@@ -51,17 +52,16 @@ function scoreAuthority(
   intent: IntentSignals
 ): ScoredRecord {
   const haystack = `${rawQuestion} ${intent.subject}`.toLowerCase();
-  const rawHaystack = `${rawQuestion} ${intent.subject}`;
 
   const levelMatched = intent.level !== 'Unknown' && record.level === intent.level;
+  const matchedKeywords = record.keywords.filter((kw) => containsTerm(haystack, kw));
+  // A state-specific authority only earns the state bonus when the topic also matches,
+  // so "road repair in Bengaluru" does not route to the Karnataka health department.
   const stateMatched = Boolean(
-    intent.stateName &&
+    matchedKeywords.length > 0 &&
+      intent.stateName &&
       record.stateName &&
       intent.stateName.toLowerCase() === record.stateName.toLowerCase()
-  );
-
-  const matchedKeywords = record.keywords.filter(
-    (kw) => haystack.includes(kw.toLowerCase()) || rawHaystack.includes(kw)
   );
 
   let rawScore = 0;
@@ -103,6 +103,8 @@ function toCandidate(scored: ScoredRecord): AuthorityCandidate {
     pioAddress: record.pioAddress,
     faaTitle: record.faaTitle,
     description: record.description,
+    ministry: record.ministry,
+    department: record.department,
     score,
     confidenceLabel: getConfidenceLabel(score),
     rationale: parts.join(' · '),

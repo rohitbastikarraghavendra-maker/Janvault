@@ -226,7 +226,8 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
 
     const textarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
     const originalDraft = textarea.value;
-    const oversizedDraft = `${originalDraft}\n${'X'.repeat(3001)}`;
+    // Valid wording, just too long (a run of "XXXX" would now be stopped earlier as garbled text)
+    const oversizedDraft = `${originalDraft}\n${'Please provide copies of the related inspection reports for 2025. '.repeat(50)}`;
 
     await act(async () => {
       setNativeTextareaValue(textarea, oversizedDraft);
@@ -272,11 +273,24 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     const textarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
     const initialDraft = textarea.value;
 
-    // Manipulate generated text with random non-RTI text
+    // Manipulate generated text with random non-RTI text: "blah" is stopped on the draft page itself
     await act(async () => {
       setNativeTextareaValue(textarea, `${initialDraft}\nSome random information blah.`);
     });
 
+    await act(async () => {
+      findButton('Run quality checks').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('Please fix your draft before continuing.');
+    expect(container.textContent).toContain('garbled or meaningless text');
+    expect(container.querySelector('#rti-draft-textarea')).not.toBeNull();
+
+    // Unrelated (but readable) text still reaches the quality checks and fails there
+    await act(async () => {
+      setNativeTextareaValue(textarea, `${initialDraft}\nSome extra thoughts I had today.`);
+    });
     await act(async () => {
       findButton('Run quality checks').click();
     });
@@ -340,5 +354,106 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     await flushUi();
 
     expect(container.textContent).toContain('What information do you need?');
+  });
+});
+
+describe('Multilingual intake & mixed grievance + RTI requests', () => {
+  it('Language selector switches with examples and when typing Kannada script', async () => {
+    await renderFlow('/');
+    await flushUi();
+
+    const radio = (label: string) =>
+      Array.from(container.querySelectorAll('[role="radio"]')).find(
+        (el) => el.textContent === label
+      ) as HTMLButtonElement;
+
+    expect(radio('English').getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      findButton('Broken streetlights').click();
+    });
+    expect(radio('हिन्दी').getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      radio('English').click();
+    });
+    const textarea = container.querySelector('#rti-question-input') as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeTextareaValue(textarea, 'ಬೀದಿ ದೀಪ ವೆಚ್ಚದ ಮಾಹಿತಿ ನೀಡಿ');
+    });
+    expect(radio('ಕನ್ನಡ').getAttribute('aria-checked')).toBe('true');
+    expect(textarea.getAttribute('lang')).toBe('kn');
+
+    // Voice input explains itself instead of failing silently when it cannot run here
+    await act(async () => {
+      findButton('Speak').click();
+    });
+    await flushUi();
+    expect(container.querySelector('[role="alert"]')?.textContent ?? '').toMatch(
+      /Voice (recording is not supported|input needs the backend)/
+    );
+  });
+
+  it('Mixed request: warns which part is a grievance, names the office, and lets the citizen remove it', async () => {
+    await renderFlow('/');
+    await flushUi();
+
+    await act(async () => {
+      findButton('Road complaint + records').click();
+    });
+    await act(async () => {
+      findButton('Continue').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('MIXED REQUEST · GRIEVANCE + RTI');
+    expect(container.textContent).toContain('Part of this is a grievance, and part is an RTI request.');
+    expect(container.textContent).toContain('HOW WE SPLIT YOUR REQUEST');
+    expect(container.textContent).toContain('please fix it');
+    expect(container.textContent).toContain('WHERE TO TAKE THE GRIEVANCE PART');
+    expect(container.textContent).toContain('FILE THE GRIEVANCE WITH');
+    expect(container.textContent).toContain('Ward Engineering & Electrical Division');
+    expect(container.textContent).toContain('State Urban Development Department');
+    expect(container.textContent).toContain('RTI PART GOES TO');
+    expect(findButton('Continue to authority').disabled).toBe(true);
+
+    await act(async () => {
+      findButton('Remove grievance part and continue').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('Yes — this can be answered through RTI.');
+    expect(container.textContent).not.toContain('please fix it');
+    expect(container.textContent).toContain('RTI GOES TO');
+    expect(findButton('Continue to authority').disabled).toBe(false);
+
+    await act(async () => {
+      findButton('Continue to authority').click();
+    });
+    await flushUi();
+    expect(container.textContent).toContain('Municipal Corporation / Urban Local Body (Nagar Nigam)');
+    expect(container.textContent).toContain('MINISTRY / GOVERNMENT');
+  });
+
+  it('Kannada mixed request is detected and split without the translation service', async () => {
+    await renderFlow('/');
+    await flushUi();
+
+    await act(async () => {
+      findButton('Streetlight spending (Kannada)').click();
+    });
+    await act(async () => {
+      findButton('Continue').click();
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('MIXED REQUEST · GRIEVANCE + RTI');
+    expect(container.textContent).toContain('Language: Kannada');
+    expect(container.textContent).toContain('built-in Kannada keywords');
+
+    const req = (await mockApi.listRequests())[0];
+    expect(req.inputLanguage).toBe('kn');
+    expect(req.translationStatus).toBe('unavailable');
+    expect(req.authorityMatch?.recommended.id).toBe('municipal');
   });
 });

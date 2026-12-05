@@ -233,6 +233,24 @@ describe('5-Step RTI Filing Wizard (/filing/:id/applicant -> submit)', () => {
     });
     await flushUi();
 
+    // BPL proof is required when claiming the exemption
+    expect(container.textContent).toContain('BPL card or certificate');
+    expect(findButton('Continue to payment').disabled).toBe(true);
+
+    await act(async () => {
+      findButton('Attach').click();
+    });
+    const fileInput = container.querySelector('#supporting-file-input') as HTMLInputElement;
+    const bplFile = new File(['bpl'], 'bpl-card.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', { value: [bplFile], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi();
+
+    expect(container.textContent).toContain('bpl-card.pdf');
+    expect(findButton('Continue to payment').disabled).toBe(false);
+
     await act(async () => {
       findButton('Continue to payment').click();
     });

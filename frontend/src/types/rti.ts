@@ -1,5 +1,11 @@
 export type JurisdictionLevel = 'Central' | 'State' | 'Unknown';
 
+/** Languages a citizen can type or speak their request in. */
+export type InputLanguage = 'en' | 'hi' | 'kn';
+
+/** How the English text used for analysis was obtained. */
+export type TranslationStatus = 'not_needed' | 'translated' | 'unavailable';
+
 export type RequestStatus =
   | 'DRAFT'
   | 'READY_TO_FILE'
@@ -16,6 +22,10 @@ export interface AuthorityRecord {
   pioAddress: string;
   faaTitle: string;
   description: string;
+  /** Parent ministry or government that owns this authority. */
+  ministry: string;
+  /** Department, directorate, or office that actually holds the records. */
+  department: string;
   keywords: string[];
 }
 
@@ -23,22 +33,46 @@ export interface IntentSignals {
   subject: string;
   level: JurisdictionLevel;
   stateName?: string;
-  language: 'en' | 'hi' | 'mixed';
+  language: 'en' | 'hi' | 'kn' | 'mixed';
   period?: string;
   tags: string[];
   isActionOrRepairRequest: boolean;
 }
 
+export type RequestSegmentKind = 'rti' | 'grievance' | 'context';
+
+/** One sentence or clause of the citizen's request, classified on its own. */
+export interface RequestSegment {
+  text: string;
+  kind: RequestSegmentKind;
+  signals: string[];
+}
+
+/** Where the citizen should take a grievance so it gets acted upon. */
+export interface GrievanceContact {
+  authorityName: string;
+  ministry: string;
+  department: string;
+  level: 'Central' | 'State';
+}
+
 export interface SuitabilityResult {
   isSuitable: boolean;
-  route: 'rti' | 'grievance';
+  route: 'rti' | 'grievance' | 'mixed';
   headline: string;
   explanation: string;
   grievanceGuidance?: {
     portalName: string;
     portalUrl: string;
     reframeSuggestion: string;
+    contact?: GrievanceContact;
   };
+  /** Sentence-level breakdown, present when the request was split into parts. */
+  segments?: RequestSegment[];
+  /** RTI and context sentences only — what remains after removing grievance parts. */
+  rtiPortion?: string;
+  /** Grievance sentences only. */
+  grievancePortion?: string;
 }
 
 export interface AuthorityCandidate {
@@ -50,6 +84,8 @@ export interface AuthorityCandidate {
   pioAddress: string;
   faaTitle: string;
   description: string;
+  ministry: string;
+  department: string;
   score: number; // 0-100
   confidenceLabel: 'HIGH CONFIDENCE' | 'MODERATE CONFIDENCE' | 'LOW CONFIDENCE';
   rationale: string;
@@ -86,6 +122,8 @@ export interface RTIDocument {
   name: string;
   sizeBytes: number;
   category: 'BPL_PROOF' | 'ANNEXURE';
+  /** Which document suggestion this file satisfies (e.g. 'bpl-proof', 'fir-copy'). */
+  purpose?: string;
   uploadedAt: string;
 }
 
@@ -107,13 +145,23 @@ export interface StatusEvent {
 export interface RTIRequest {
   id: number;
   registrationNumber?: string; // e.g., RTI/2026/00142
+  /** The request exactly as the citizen typed or dictated it, in their language. */
   rawQuestion: string;
+  /** Language the citizen chose for input (and preferred for later outputs). */
+  inputLanguage?: InputLanguage;
+  /** English translation used for analysis when the input was Hindi or Kannada. */
+  englishQuestion?: string;
+  translationStatus?: TranslationStatus;
   intent: IntentSignals;
   suitability: SuitabilityResult;
   authorityMatch?: AuthorityMatchResult;
   selectedAuthorityId?: string;
   draftText: string;
   draftSummary: string;
+  /** Language the draft is currently in (default English). */
+  draftLanguage?: InputLanguage;
+  /** English source of a translated draft, used to switch back or re-translate. */
+  englishDraftText?: string;
   qualityChecks: QualityCheckItem[];
   applicant?: ApplicantDetails;
   documents: RTIDocument[];

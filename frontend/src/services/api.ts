@@ -1,5 +1,6 @@
 import type {
   DemoStoreState,
+  InputLanguage,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
@@ -13,6 +14,20 @@ import {
 } from './mockApi';
 
 export { formatDemoDisplayDate, getEffectiveDateObj, toIsoDate };
+export {
+  isLanguageServiceEnabled,
+  LANGUAGE_LABELS,
+  LANGUAGE_NAMES_EN,
+  MAX_RECORDING_SECONDS,
+  scriptLanguage,
+  transcribeAudio,
+} from './languageApi';
+export type { TranscriptionResult } from './languageApi';
+
+export interface AnalyzeOptions {
+  /** Language the citizen chose; kept as their preferred language for later outputs. */
+  inputLanguage?: InputLanguage;
+}
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -53,13 +68,19 @@ export interface RTIApiClient {
   listRequests(): Promise<RTIRequest[]>;
   getRequest(id: number): Promise<RTIRequest | null>;
   setActiveRequest(id: number | null): Promise<void>;
-  analyzeQuestion(rawQuestion: string, existingRequestId?: number): Promise<RTIRequest>;
+  analyzeQuestion(
+    rawQuestion: string,
+    existingRequestId?: number,
+    options?: AnalyzeOptions
+  ): Promise<RTIRequest>;
   selectAuthority(id: number, authorityId: string): Promise<RTIRequest>;
   generateDraft(
     id: number,
     options?: { authorityId?: string; regenerate?: boolean }
   ): Promise<RTIRequest>;
   updateDraftText(id: number, draftText: string): Promise<RTIRequest>;
+  /** Translates the draft into English, Hindi, or Kannada (from its English source). */
+  translateDraft(id: number, language: InputLanguage): Promise<RTIRequest>;
   validateDraft(id: number, draftText?: string): Promise<QualityCheckItem[]>;
   markReadyToFile(id: number): Promise<RTIRequest>;
   saveApplicant(

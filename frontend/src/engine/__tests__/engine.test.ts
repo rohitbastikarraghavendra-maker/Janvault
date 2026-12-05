@@ -11,8 +11,12 @@ import { runQualityChecks } from '../qualityChecker';
 import { evaluateSuitability } from '../suitabilityEngine';
 
 describe('Curated Public Authority Registry', () => {
-  it('contains all 10 Central and State Public Authorities', () => {
-    expect(AUTHORITIES).toHaveLength(10);
+  it('contains all 15 Central and State Public Authorities with ministry and department', () => {
+    expect(AUTHORITIES).toHaveLength(15);
+    for (const auth of AUTHORITIES) {
+      expect(auth.ministry.length).toBeGreaterThan(0);
+      expect(auth.department.length).toBeGreaterThan(0);
+    }
     const ids = AUTHORITIES.map((a) => a.id);
     expect(ids).toEqual([
       'mohfw',
@@ -25,6 +29,11 @@ describe('Curated Public Authority Registry', () => {
       'education',
       'finance',
       'state-pwd',
+      'state-food',
+      'state-police',
+      'state-electricity',
+      'state-revenue',
+      'epfo',
     ]);
   });
 });

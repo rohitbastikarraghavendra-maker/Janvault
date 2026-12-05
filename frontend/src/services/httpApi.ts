@@ -1,10 +1,11 @@
 import type {
   DemoStoreState,
+  InputLanguage,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
 } from '../types/rti';
-import type { RTIApiClient } from './api';
+import type { AnalyzeOptions, RTIApiClient } from './api';
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
@@ -76,13 +77,15 @@ export const httpApi: RTIApiClient = {
 
   async analyzeQuestion(
     rawQuestion: string,
-    existingRequestId?: number
+    existingRequestId?: number,
+    options?: AnalyzeOptions
   ): Promise<RTIRequest> {
     const req = await requestJson<RTIRequest>('/api/rti/analyze', {
       method: 'POST',
       body: JSON.stringify({
         raw_question: rawQuestion,
         existing_request_id: existingRequestId,
+        input_language: options?.inputLanguage,
       }),
     });
     selectedRequestId = req.id;
@@ -110,6 +113,13 @@ export const httpApi: RTIApiClient = {
     return requestJson<RTIRequest>(`/api/rti/${id}/draft`, {
       method: 'PUT',
       body: JSON.stringify({ draftText }),
+    });
+  },
+
+  async translateDraft(id: number, language: InputLanguage): Promise<RTIRequest> {
+    return requestJson<RTIRequest>(`/api/rti/${id}/draft/translate`, {
+      method: 'POST',
+      body: JSON.stringify({ language }),
     });
   },
 

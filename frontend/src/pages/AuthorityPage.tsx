@@ -123,6 +123,22 @@ export function AuthorityPage() {
                 {currentCandidate.pioAddress}
               </p>
             </div>
+            {currentCandidate.department && (
+              <div>
+                <span className="section-label">DEPARTMENT</span>
+                <p className="mt-0.5 text-slate-700 dark:text-slate-300">
+                  {currentCandidate.department}
+                </p>
+              </div>
+            )}
+            {currentCandidate.ministry && (
+              <div>
+                <span className="section-label">MINISTRY / GOVERNMENT</span>
+                <p className="mt-0.5 text-slate-700 dark:text-slate-300">
+                  {currentCandidate.ministry}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex items-start gap-2 text-sm text-emerald-800 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-lg p-3.5">

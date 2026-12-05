@@ -5,16 +5,18 @@ import {
   generateNextSection6Draft,
   generateSection6Draft,
 } from '../engine/draftGenerator';
-import { analyzeIntent } from '../engine/intentAnalyzer';
+import { analyzeIntent, detectLanguage } from '../engine/intentAnalyzer';
 import { runQualityChecks } from '../engine/qualityChecker';
 import { evaluateSuitability } from '../engine/suitabilityEngine';
 import type {
   DemoStoreState,
+  InputLanguage,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
 } from '../types/rti';
-import type { RTIApiClient } from './api';
+import type { AnalyzeOptions, RTIApiClient } from './api';
+import { prepareEnglishQuestion, scriptLanguage, translateText } from './languageApi';
 
 export const DEMO_STORE_KEY = 'rti_navigator_demo_state_v1';
 const DEMO_OTP = '123456';
@@ -237,23 +239,51 @@ export const mockApi: RTIApiClient = {
     saveStore({ ...state, activeRequestId: id });
   },
 
-  async analyzeQuestion(rawQuestion: string, existingRequestId?: number): Promise<RTIRequest> {
+  async analyzeQuestion(
+    rawQuestion: string,
+    existingRequestId?: number,
+    options?: AnalyzeOptions
+  ): Promise<RTIRequest> {
     const trimmed = rawQuestion.trim();
     if (!trimmed) {
       throw new Error('Please enter your question before continuing.');
     }
 
+    // Translate Hindi / Kannada to English first (best effort), then analyze the English text.
+    const prepared = await prepareEnglishQuestion(trimmed);
+    const analysisText = prepared.englishQuestion ?? trimmed;
+    const inputLanguage = options?.inputLanguage ?? scriptLanguage(trimmed);
+
     const state = loadStore();
     const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
     const effectiveLabel = formatDemoDisplayDate(effectiveIso);
 
-    const intent = analyzeIntent(trimmed);
-    const suitability = evaluateSuitability(trimmed, intent);
-    const authorityMatch = matchAuthorities(trimmed, intent);
+    const intent = { ...analyzeIntent(analysisText), language: detectLanguage(trimmed) };
+    const suitability = evaluateSuitability(analysisText, intent);
+    // For mixed requests, route the RTI part only — the grievance part goes elsewhere.
+    const matchText = suitability.route === 'mixed' && suitability.rtiPortion
+      ? suitability.rtiPortion
+      : analysisText;
+    if (matchText !== analysisText) {
+      intent.subject = analyzeIntent(matchText).subject;
+    }
+    const authorityMatch = matchAuthorities(matchText, intent);
     const selectedAuthorityId = authorityMatch.recommended.id;
+    const nextAction = suitability.isSuitable
+      ? 'Review authority match'
+      : suitability.route === 'mixed'
+        ? 'Remove grievance part'
+        : 'Review grievance guidance';
+    const languageFields = {
+      inputLanguage,
+      englishQuestion: prepared.englishQuestion,
+      translationStatus: prepared.translationStatus,
+      draftLanguage: 'en' as const,
+      englishDraftText: undefined,
+    };
 
     const { draftText, draftSummary } = generateSection6Draft({
-      rawQuestion: trimmed,
+      rawQuestion: matchText,
       intent,
       authorityId: selectedAuthorityId,
       effectiveDate: effectiveLabel,
@@ -273,6 +303,7 @@ export const mockApi: RTIApiClient = {
       const updated: RTIRequest = {
         ...existing,
         rawQuestion: trimmed,
+        ...languageFields,
         intent,
         suitability,
         authorityMatch,
@@ -280,7 +311,7 @@ export const mockApi: RTIApiClient = {
         draftText,
         draftSummary,
         qualityChecks,
-        nextAction: suitability.isSuitable ? 'Review authority match' : 'Review grievance guidance',
+        nextAction,
       };
       const nextState: DemoStoreState = {
         ...replaceRequest(state, updated),
@@ -294,6 +325,7 @@ export const mockApi: RTIApiClient = {
     const created: RTIRequest = {
       id: newId,
       rawQuestion: trimmed,
+      ...languageFields,
       intent,
       suitability,
       authorityMatch,
@@ -303,7 +335,7 @@ export const mockApi: RTIApiClient = {
       qualityChecks,
       documents: [],
       status: 'DRAFT',
-      nextAction: suitability.isSuitable ? 'Review authority match' : 'Review grievance guidance',
+      nextAction,
       createdAt: effectiveIso,
       timeline: [
         {
@@ -336,7 +368,7 @@ export const mockApi: RTIApiClient = {
 
     const effectiveIso = toIsoDate(getEffectiveDateObj(state.demoDateOffsetDays));
     const { draftText, draftSummary } = generateSection6Draft({
-      rawQuestion: req.rawQuestion,
+      rawQuestion: req.englishQuestion ?? req.rawQuestion,
       intent: req.intent,
       authorityId,
       applicantName: req.applicant?.name,
@@ -353,6 +385,8 @@ export const mockApi: RTIApiClient = {
       selectedAuthorityId: authorityId,
       draftText,
       draftSummary,
+      draftLanguage: 'en',
+      englishDraftText: undefined,
       qualityChecks,
       nextAction: 'Prepare Section 6 draft',
     };
@@ -370,15 +404,19 @@ export const mockApi: RTIApiClient = {
     const authorityId = options?.authorityId ?? req.selectedAuthorityId;
 
     const draftParams = {
-      rawQuestion: req.rawQuestion,
+      rawQuestion: req.englishQuestion ?? req.rawQuestion,
       intent: req.intent,
       authorityId,
       applicantName: req.applicant?.name,
       effectiveDate: formatDemoDisplayDate(effectiveIso),
     };
 
+    // Regenerate cycles from the English source, even when a translated draft is showing.
+    const currentEnglish = req.draftLanguage && req.draftLanguage !== 'en'
+      ? (req.englishDraftText ?? req.draftText)
+      : req.draftText;
     const { draftText, draftSummary } = options?.regenerate
-      ? generateNextSection6Draft(draftParams, req.draftText)
+      ? generateNextSection6Draft(draftParams, currentEnglish)
       : generateSection6Draft(draftParams);
 
     const qualityChecks = runQualityChecks({
@@ -392,6 +430,8 @@ export const mockApi: RTIApiClient = {
       selectedAuthorityId: authorityId,
       draftText,
       draftSummary,
+      draftLanguage: 'en',
+      englishDraftText: undefined,
       qualityChecks,
       nextAction: 'Run quality checks',
     };
@@ -412,11 +452,43 @@ export const mockApi: RTIApiClient = {
     const updated: RTIRequest = {
       ...req,
       draftText,
+      // An edited English draft is its own source; a translated draft keeps its English source.
+      englishDraftText: req.draftLanguage && req.draftLanguage !== 'en' ? req.englishDraftText : undefined,
       qualityChecks,
       status: req.status === 'READY_TO_FILE' && !allPassed ? 'DRAFT' : req.status,
       nextAction: allPassed ? 'Ready for quality review' : 'Fix draft quality checks',
     };
     saveStore(replaceRequest(state, updated));
+    return updated;
+  },
+
+  async translateDraft(id: number, language: InputLanguage): Promise<RTIRequest> {
+    const state = loadStore();
+    const req = findRequestOrThrow(state, id);
+    const current = req.draftLanguage ?? 'en';
+    const englishSource = current === 'en' ? req.draftText : (req.englishDraftText ?? req.draftText);
+
+    const draftText = language === 'en'
+      ? englishSource
+      : await translateText(englishSource, 'en', language);
+    const qualityChecks = runQualityChecks({
+      selectedAuthorityId: req.selectedAuthorityId,
+      intent: req.intent,
+      draftText,
+    });
+    const allPassed = qualityChecks.every((c) => c.passed);
+
+    // Re-read the store: translation is async and the state may have changed meanwhile.
+    const latest = loadStore();
+    const updated: RTIRequest = {
+      ...findRequestOrThrow(latest, id),
+      draftText,
+      draftLanguage: language,
+      englishDraftText: language === 'en' ? undefined : englishSource,
+      qualityChecks,
+      nextAction: allPassed ? 'Ready for quality review' : 'Fix draft quality checks',
+    };
+    saveStore(replaceRequest(latest, updated));
     return updated;
   },
 

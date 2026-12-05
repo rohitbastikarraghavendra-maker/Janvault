@@ -4,7 +4,7 @@ import json
 import random
 import uuid
 from datetime import date, timedelta
-from typing import List
+from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from ..schemas import (
     ApplicantUpdateIn,
     DocumentCreateIn,
     DraftGenerateIn,
+    DraftTranslateIn,
     DraftUpdateIn,
     FirstAppealIn,
     PaymentSimulateIn,
@@ -24,14 +25,17 @@ from ..schemas import (
     SubmitRequestIn,
     ValidateDraftIn,
 )
+from ..services import sarvam
 from ..services.ai_draft import draft_with_optional_llm
 from ..services.rules import (
     analyze_intent,
+    detect_language,
     evaluate_suitability,
     generate_first_appeal_draft,
     get_authority_by_id,
     match_authorities,
     run_quality_checks,
+    script_language,
 )
 
 router = APIRouter(prefix="/api/rti", tags=["rti"])
@@ -68,6 +72,7 @@ def _serialize_record(record: RTIRecord) -> RTIRequestOut:
             "sizeBytes": d.size_bytes,
             "category": d.category,
             "uploadedAt": d.uploaded_at,
+            "purpose": d.purpose,
         }
         for d in record.documents
     ]
@@ -99,6 +104,9 @@ def _serialize_record(record: RTIRecord) -> RTIRequestOut:
         id=record.id,
         registrationNumber=record.registration_number,
         rawQuestion=record.raw_question,
+        inputLanguage=record.input_language,
+        englishQuestion=record.english_question,
+        translationStatus=record.translation_status,
         intent=intent,
         suitability=suitability,
         authorityMatch=authority_match,
@@ -116,7 +124,40 @@ def _serialize_record(record: RTIRecord) -> RTIRequestOut:
         dueDate=record.due_date,
         timeline=timeline,
         firstAppealDraft=record.first_appeal_draft,
+        draftLanguage=record.draft_language or "en",
+        englishDraftText=record.english_draft_text,
     )
+
+
+def _analysis_text(record: RTIRecord) -> str:
+    """English text used by the rules engine (translation when the input was Hindi / Kannada)."""
+    return record.english_question or record.raw_question
+
+
+def _prepare_english_question(text: str) -> Tuple[Optional[str], str]:
+    """Returns (english_question, translation_status). Never raises: falls back to the rules engine's
+    built-in Hindi / Kannada vocabulary when Sarvam is unavailable."""
+    source = script_language(text)
+    if source == "en":
+        return None, "not_needed"
+    if not sarvam.is_configured():
+        return None, "unavailable"
+    try:
+        translated = sarvam.translate(text, source, "en")
+    except (sarvam.SarvamError, sarvam.SarvamNotConfiguredError):
+        return None, "unavailable"
+    return (translated, "translated") if translated else (None, "unavailable")
+
+
+def _is_english_draft(record: RTIRecord) -> bool:
+    return (record.draft_language or "en") == "en"
+
+
+def _english_draft_source(record: RTIRecord) -> str:
+    """The English letter behind the current draft (itself, unless it is a translation)."""
+    if _is_english_draft(record):
+        return record.draft_text
+    return record.english_draft_text or record.draft_text
 
 
 def _get_record_or_404(db: Session, rti_id: int) -> RTIRecord:
@@ -145,12 +186,31 @@ def analyze_question(payload: AnalyzeRequestIn, db: Session = Depends(get_db)) -
         raise HTTPException(status_code=400, detail="Question must not be empty.")
 
     today_iso = _today_iso()
-    intent = analyze_intent(trimmed)
-    suitability = evaluate_suitability(trimmed, intent)
-    authority_match = match_authorities(trimmed, intent)
+    english_question, translation_status = _prepare_english_question(trimmed)
+    analysis_text = english_question or trimmed
+    input_language = payload.input_language or script_language(trimmed)
+
+    intent = analyze_intent(analysis_text)
+    intent["language"] = detect_language(trimmed)
+    suitability = evaluate_suitability(analysis_text, intent)
+    # For mixed requests, route only the RTI part; the grievance part goes elsewhere.
+    match_text = (
+        suitability.get("rtiPortion") or analysis_text
+        if suitability["route"] == "mixed"
+        else analysis_text
+    )
+    if match_text != analysis_text:
+        intent["subject"] = analyze_intent(match_text)["subject"]
+    authority_match = match_authorities(match_text, intent)
     selected_authority_id = authority_match["recommended"]["id"]
+    if suitability["isSuitable"]:
+        next_action = "Review authority match"
+    elif suitability["route"] == "mixed":
+        next_action = "Remove grievance part"
+    else:
+        next_action = "Review grievance guidance"
     draft = draft_with_optional_llm(
-        raw_question=trimmed,
+        raw_question=match_text,
         intent=intent,
         authority_id=selected_authority_id,
         effective_date=today_iso,
@@ -161,31 +221,38 @@ def analyze_question(payload: AnalyzeRequestIn, db: Session = Depends(get_db)) -
         existing = db.query(RTIRecord).filter(RTIRecord.id == payload.existing_request_id).first()
         if existing and existing.status == "DRAFT":
             existing.raw_question = trimmed
+            existing.input_language = input_language
+            existing.english_question = english_question
+            existing.translation_status = translation_status
             existing.intent_json = json.dumps(intent)
             existing.suitability_json = json.dumps(suitability)
             existing.authority_match_json = json.dumps(authority_match)
             existing.authority_id = selected_authority_id
             existing.draft_text = draft["draftText"]
             existing.draft_summary = draft["draftSummary"]
+            existing.draft_language = "en"
+            existing.english_draft_text = None
             existing.quality_checks_json = json.dumps(quality_checks)
-            existing.next_action = (
-                "Review authority match" if suitability["isSuitable"] else "Review grievance guidance"
-            )
+            existing.next_action = next_action
             db.commit()
             db.refresh(existing)
             return _serialize_record(existing)
 
     record = RTIRecord(
         raw_question=trimmed,
+        input_language=input_language,
+        english_question=english_question,
+        translation_status=translation_status,
         intent_json=json.dumps(intent),
         suitability_json=json.dumps(suitability),
         authority_match_json=json.dumps(authority_match),
         authority_id=selected_authority_id,
         draft_text=draft["draftText"],
         draft_summary=draft["draftSummary"],
+        draft_language="en",
         quality_checks_json=json.dumps(quality_checks),
         status="DRAFT",
-        next_action="Review authority match" if suitability["isSuitable"] else "Review grievance guidance",
+        next_action=next_action,
         created_at=today_iso,
     )
     db.add(record)
@@ -218,19 +285,22 @@ def generate_draft_endpoint(
     intent = json.loads(record.intent_json)
     applicant_name = record.user.name if record.user else "Demo Applicant"
     draft = draft_with_optional_llm(
-        raw_question=record.raw_question,
+        raw_question=_analysis_text(record),
         intent=intent,
         authority_id=authority_id,
         applicant_name=applicant_name,
         effective_date=_today_iso(),
         regenerate=payload.regenerate,
-        current_draft_text=record.draft_text,
+        # Regenerate cycles from the English source, even when a translated draft is showing.
+        current_draft_text=_english_draft_source(record),
     )
     checks = run_quality_checks(authority_id, intent, draft["draftText"])
 
     record.authority_id = authority_id
     record.draft_text = draft["draftText"]
     record.draft_summary = draft["draftSummary"]
+    record.draft_language = "en"
+    record.english_draft_text = None
     record.quality_checks_json = json.dumps(checks)
     record.next_action = "Run quality checks"
     db.commit()
@@ -248,6 +318,42 @@ def update_draft_endpoint(
     all_passed = all(c["passed"] for c in checks)
 
     record.draft_text = payload.draftText
+    # An edited English draft is its own source; a translated draft keeps its English source.
+    if _is_english_draft(record):
+        record.english_draft_text = None
+    record.quality_checks_json = json.dumps(checks)
+    if record.status == "READY_TO_FILE" and not all_passed:
+        record.status = "DRAFT"
+    record.next_action = "Ready for quality review" if all_passed else "Fix draft quality checks"
+    db.commit()
+    db.refresh(record)
+    return _serialize_record(record)
+
+
+@router.post("/{rti_id}/draft/translate", response_model=RTIRequestOut)
+def translate_draft_endpoint(
+    rti_id: int, payload: DraftTranslateIn, db: Session = Depends(get_db)
+) -> RTIRequestOut:
+    record = _get_record_or_404(db, rti_id)
+    english_source = _english_draft_source(record)
+    if payload.language == "en":
+        draft_text = english_source
+    else:
+        try:
+            draft_text = sarvam.translate_long(english_source, "en", payload.language)
+        except sarvam.SarvamNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        except sarvam.SarvamError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        if not draft_text.strip():
+            raise HTTPException(status_code=502, detail="The translation service returned an empty draft.")
+
+    intent = json.loads(record.intent_json)
+    checks = run_quality_checks(record.authority_id, intent, draft_text)
+    all_passed = all(c["passed"] for c in checks)
+    record.draft_text = draft_text
+    record.draft_language = payload.language
+    record.english_draft_text = None if payload.language == "en" else english_source
     record.quality_checks_json = json.dumps(checks)
     if record.status == "READY_TO_FILE" and not all_passed:
         record.status = "DRAFT"
@@ -335,6 +441,7 @@ def add_document_endpoint(
         category=payload.category,
         storage_url=f"local://{payload.name}",
         uploaded_at=_today_iso(),
+        purpose=payload.purpose,
     )
     db.add(doc)
     db.commit()
@@ -447,7 +554,7 @@ def save_appeal_endpoint(
         draft = generate_first_appeal_draft(
             authority_id=record.authority_id,
             registration_number=record.registration_number,
-            subject=intent.get("subject", record.raw_question),
+            subject=intent.get("subject", _analysis_text(record)),
             filed_at=record.filed_at or record.created_at,
             due_date=record.due_date or today_iso,
             applicant_name=applicant_name,

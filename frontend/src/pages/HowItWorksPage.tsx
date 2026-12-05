@@ -7,7 +7,7 @@ const STEPS = [
     title: 'Understand',
     subtitle: 'Suitability & Intent Extraction',
     description:
-      'Your plain-language English or Hindi question is parsed for subject, jurisdiction (Central vs. State), and timeframe. Civic complaints or repair requests are caught early with CPGRAMS guidance and a 1-click RTI reframe option.',
+      'Your plain-language English, Hindi, or Kannada question — typed or spoken — is translated to English and parsed for subject, jurisdiction (Central vs. State), and timeframe. Civic complaints or repair requests are caught early — even when mixed into an RTI request — with CPGRAMS guidance, the department to approach, and a 1-click option to remove or reframe them.',
   },
   {
     num: '02',

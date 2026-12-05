@@ -8,12 +8,25 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  FileText,
+  Languages,
   RefreshCw,
 } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
-import { runQualityChecks } from '../engine/qualityChecker';
+import { suggestDocuments } from '../engine/documentAdvisor';
+import { reviewDraftContent, runQualityChecks } from '../engine/qualityChecker';
+import { LANGUAGE_LABELS, LANGUAGE_NAMES_EN } from '../services/api';
+import type { InputLanguage } from '../types/rti';
+
+const DRAFT_LANGUAGES: InputLanguage[] = ['en', 'hi', 'kn'];
+
+const REQUIREMENT_BADGE: Record<string, string> = {
+  required: 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-900',
+  recommended: 'bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 border-primary-200 dark:border-primary-800',
+  optional: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+};
 
 export function DraftPage() {
   const navigate = useNavigate();
@@ -23,6 +36,7 @@ export function DraftPage() {
     loading,
     updateDraftText,
     generateDraft,
+    translateDraft,
   } = useRTI();
 
   const targetRequest =
@@ -38,6 +52,9 @@ export function DraftPage() {
   const [regenerated, setRegenerated] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState<InputLanguage | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | null>(null);
 
   if (loading) {
     return (
@@ -60,7 +77,14 @@ export function DraftPage() {
 
   const setDraftText = (value: string) => {
     setEdited({ id: targetRequest.id, text: value });
+    setContentError(null);
   };
+
+  const draftLanguage: InputLanguage = targetRequest.draftLanguage ?? 'en';
+  const preferredLanguage = targetRequest.inputLanguage ?? 'en';
+  const hasUnsavedEdits =
+    edited !== null && edited.id === targetRequest.id && edited.text !== targetRequest.draftText;
+  const documentSuggestions = suggestDocuments({ ...targetRequest, draftText });
 
   const authority = getAuthorityById(targetRequest.selectedAuthorityId);
   const liveChecks = runQualityChecks({
@@ -113,11 +137,48 @@ export function DraftPage() {
     }
   };
 
+  const handleTranslate = async (language: InputLanguage) => {
+    if (translating || language === draftLanguage) return;
+    setTranslating(language);
+    setActionError(null);
+    setContentError(null);
+    try {
+      // Keep English edits: translation starts from the saved English text.
+      if (hasUnsavedEdits && draftLanguage === 'en') {
+        await updateDraftText(targetRequest.id, draftText);
+      }
+      await translateDraft(targetRequest.id, language);
+      setEdited(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Translation failed.');
+    } finally {
+      setTranslating(null);
+    }
+  };
+
   const handleRunQualityChecks = async () => {
     if (saving) return;
     setSaving(true);
+    setContentError(null);
     try {
+      // Save edits either way, so nothing typed is lost.
       await updateDraftText(targetRequest.id, draftText);
+      const review = reviewDraftContent(draftText);
+      const problems: string[] = [];
+      if (review.offensiveTerms.length > 0) {
+        problems.push(
+          `offensive or abusive words (${review.offensiveTerms.map((t) => `"${t}"`).join(', ')})`
+        );
+      }
+      if (review.gibberishToken) {
+        problems.push(`garbled or meaningless text ("${review.gibberishToken}")`);
+      }
+      if (problems.length > 0) {
+        setContentError(
+          `Please fix your draft before continuing. It contains ${problems.join(' and ')}. Public Information Officers can reject applications with abusive or unreadable text.`
+        );
+        return;
+      }
       navigate('/quality-check');
     } finally {
       setSaving(false);
@@ -189,6 +250,65 @@ export function DraftPage() {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="section-label flex items-center gap-1.5" id="draft-language-label">
+              <Languages size={12} />
+              DRAFT LANGUAGE
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="draft-language-label"
+              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950"
+            >
+              {DRAFT_LANGUAGES.map((code) => {
+                const active = code === draftLanguage;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    lang={code}
+                    disabled={translating !== null}
+                    onClick={() => void handleTranslate(code)}
+                    className={
+                      active
+                        ? 'rounded-md px-3 py-1 text-xs font-semibold bg-white dark:bg-slate-800 text-primary-800 dark:text-primary-200 shadow-sm'
+                        : 'rounded-md px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-50'
+                    }
+                  >
+                    {translating === code ? 'Translating...' : LANGUAGE_LABELS[code]}
+                  </button>
+                );
+              })}
+            </div>
+            {preferredLanguage !== 'en' && draftLanguage === 'en' && (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                You wrote in {LANGUAGE_NAMES_EN[preferredLanguage]} — choose {LANGUAGE_LABELS[preferredLanguage]} to translate this draft.
+              </span>
+            )}
+          </div>
+
+          {draftLanguage !== 'en' && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Translated from the English draft. Your edits in {LANGUAGE_NAMES_EN[draftLanguage]} are saved; switching language translates the English draft again.
+            </p>
+          )}
+          {draftLanguage === 'kn' && authority?.level === 'Central' && (
+            <p className="text-xs rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 text-amber-800 dark:text-amber-300">
+              rtionline.gov.in accepts applications in English or Hindi only. For a Central authority, file in English or Hindi.
+            </p>
+          )}
+
+          {actionError && (
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+            >
+              {actionError}
+            </p>
+          )}
+
           <div>
             <label htmlFor="rti-draft-textarea" className="sr-only">
               RTI Section 6 Draft Text
@@ -196,6 +316,7 @@ export function DraftPage() {
             <textarea
               id="rti-draft-textarea"
               rows={16}
+              lang={draftLanguage}
               value={draftText}
               onChange={(e) => setDraftText(e.target.value)}
               className="input-base font-mono text-xs sm:text-sm leading-relaxed min-h-[340px] resize-y"
@@ -215,6 +336,15 @@ export function DraftPage() {
               </span>
             </div>
           </div>
+
+          {contentError && (
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+            >
+              {contentError}
+            </p>
+          )}
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800">
             <Link to="/authority" className="btn-secondary gap-1.5">
@@ -262,6 +392,37 @@ export function DraftPage() {
                 </li>
               ))}
             </ul>
+          </div>
+
+          <div className="panel p-6">
+            <p className="eyebrow flex items-center gap-1.5">
+              <FileText size={12} />
+              DOCUMENTS TO KEEP READY
+            </p>
+            {documentSuggestions.length === 0 ? (
+              <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                No documents are needed for this request. Under Section 6(2) you do not have to give reasons or attach proof of identity.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-3">
+                {documentSuggestions.map((doc) => (
+                  <li key={doc.id} className="text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">{doc.title}</p>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${REQUIREMENT_BADGE[doc.requirement]}`}
+                      >
+                        {doc.requirement}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-slate-500 dark:text-slate-400">{doc.reason}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+              You can attach these in step 2 of filing.
+            </p>
           </div>
 
           <div className="panel p-6 space-y-2.5">

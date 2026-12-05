@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  type AnalyzeOptions,
   formatDemoDisplayDate,
   getEffectiveDateObj,
   rtiApi,
@@ -15,6 +16,7 @@ import {
 } from '../services/api';
 import type {
   DemoStoreState,
+  InputLanguage,
   QualityCheckItem,
   RTIDocument,
   RTIRequest,
@@ -31,13 +33,18 @@ interface RTIContextValue {
   clearError: () => void;
   refreshState: () => Promise<void>;
   setActiveRequest: (id: number | null) => Promise<void>;
-  analyzeQuestion: (rawQuestion: string, existingRequestId?: number) => Promise<RTIRequest>;
+  analyzeQuestion: (
+    rawQuestion: string,
+    existingRequestId?: number,
+    options?: AnalyzeOptions
+  ) => Promise<RTIRequest>;
   selectAuthority: (id: number, authorityId: string) => Promise<RTIRequest>;
   generateDraft: (
     id: number,
     options?: { authorityId?: string; regenerate?: boolean }
   ) => Promise<RTIRequest>;
   updateDraftText: (id: number, draftText: string) => Promise<RTIRequest>;
+  translateDraft: (id: number, language: InputLanguage) => Promise<RTIRequest>;
   validateDraft: (id: number, draftText?: string) => Promise<QualityCheckItem[]>;
   markReadyToFile: (id: number) => Promise<RTIRequest>;
   saveApplicant: (
@@ -124,8 +131,8 @@ export function RTIProvider({ children }: { children: ReactNode }) {
   );
 
   const analyzeQuestion = useCallback(
-    async (rawQuestion: string, existingRequestId?: number) => {
-      const req = await rtiApi.analyzeQuestion(rawQuestion, existingRequestId);
+    async (rawQuestion: string, existingRequestId?: number, options?: AnalyzeOptions) => {
+      const req = await rtiApi.analyzeQuestion(rawQuestion, existingRequestId, options);
       await refreshState();
       return req;
     },
@@ -153,6 +160,15 @@ export function RTIProvider({ children }: { children: ReactNode }) {
   const updateDraftText = useCallback(
     async (id: number, draftText: string) => {
       const req = await rtiApi.updateDraftText(id, draftText);
+      await refreshState();
+      return req;
+    },
+    [refreshState]
+  );
+
+  const translateDraft = useCallback(
+    async (id: number, language: InputLanguage) => {
+      const req = await rtiApi.translateDraft(id, language);
       await refreshState();
       return req;
     },
@@ -291,6 +307,7 @@ export function RTIProvider({ children }: { children: ReactNode }) {
     selectAuthority,
     generateDraft,
     updateDraftText,
+    translateDraft,
     validateDraft,
     markReadyToFile,
     saveApplicant,

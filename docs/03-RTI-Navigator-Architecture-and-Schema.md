@@ -35,7 +35,7 @@ rti-navigator/
 │       ├── App.tsx                     # Complete route table & guards
 │       ├── index.css                   # Tailwind layers + custom utilities + keyframes
 │       ├── types/rti.ts                # Shared domain TypeScript interfaces
-│       ├── data/authorities.ts         # 10 curated Central & State Public Authorities
+│       ├── data/authorities.ts         # 15 curated Central & State Public Authorities
 │       ├── engine/
 │       │   ├── intentAnalyzer.ts
 │       │   ├── suitabilityEngine.ts
@@ -82,26 +82,46 @@ export type RequestStatus =
   | 'OVERDUE'
   | 'APPEAL_PREPARED';
 
+export type InputLanguage = 'en' | 'hi' | 'kn';
+export type TranslationStatus = 'not_needed' | 'translated' | 'unavailable';
+
 export interface IntentSignals {
   subject: string;
   level: JurisdictionLevel;
   stateName?: string;
-  language: 'en' | 'hi' | 'mixed';
+  language: 'en' | 'hi' | 'kn' | 'mixed';
   period?: string;
   tags: string[];
   isActionOrRepairRequest: boolean;
 }
 
+export interface RequestSegment {
+  text: string;
+  kind: 'rti' | 'grievance' | 'context';
+  signals: string[];
+}
+
+export interface GrievanceContact {
+  authorityName: string;
+  ministry: string;
+  department: string;
+  level: 'Central' | 'State';
+}
+
 export interface SuitabilityResult {
   isSuitable: boolean;
-  route: 'rti' | 'grievance';
+  route: 'rti' | 'grievance' | 'mixed';
   headline: string;
   explanation: string;
   grievanceGuidance?: {
     portalName: string;
     portalUrl: string;
     reframeSuggestion: string;
+    contact?: GrievanceContact;
   };
+  segments?: RequestSegment[];
+  rtiPortion?: string;       // RTI + context sentences (grievance removed)
+  grievancePortion?: string;
 }
 
 export interface AuthorityCandidate {
@@ -113,6 +133,8 @@ export interface AuthorityCandidate {
   pioAddress: string;
   faaTitle: string;
   description: string;
+  ministry: string;
+  department: string;
   score: number; // 0-100
   confidenceLabel: 'HIGH CONFIDENCE' | 'MODERATE CONFIDENCE' | 'LOW CONFIDENCE';
   rationale: string;
@@ -150,6 +172,7 @@ export interface RTIDocument {
   sizeBytes: number;
   category: 'BPL_PROOF' | 'ANNEXURE';
   uploadedAt: string;
+  purpose?: string;             // id of the suggestion it satisfies, e.g. 'bpl-proof'
 }
 
 export interface RTIPayment {
@@ -170,13 +193,18 @@ export interface StatusEvent {
 export interface RTIRequest {
   id: number;
   registrationNumber?: string; // e.g., RTI/2026/00142
-  rawQuestion: string;
+  rawQuestion: string;          // as typed / dictated, in the citizen's language
+  inputLanguage?: InputLanguage;
+  englishQuestion?: string;     // Sarvam translation used for analysis
+  translationStatus?: TranslationStatus;
   intent: IntentSignals;
   suitability: SuitabilityResult;
   authorityMatch?: AuthorityMatchResult;
   selectedAuthorityId?: string;
   draftText: string;
   draftSummary: string;
+  draftLanguage?: InputLanguage;  // language of draftText ('en' unless translated)
+  englishDraftText?: string;      // English source of a translated draft
   qualityChecks: QualityCheckItem[];
   applicant?: ApplicantDetails;
   documents: RTIDocument[];
@@ -205,12 +233,16 @@ export interface DemoStoreState {
 | Table / Endpoint | Key Columns / Payload | Responsibility |
 | --- | --- | --- |
 | `users` | `id`, `name`, `email`, `mobile`, `is_bpl_exempt`, `created_at` | Applicant profile & verification metadata |
-| `rti_records` | `id`, `user_id`, `registration_number`, `raw_question`, `intent_json`, `authority_id`, `draft_text`, `status`, `filed_at`, `due_date`, `first_appeal_draft` | Primary RTI lifecycle record |
-| `documents` | `id`, `rti_id`, `filename`, `size_bytes`, `category`, `storage_url` | Supporting annexures & BPL proof |
+| `rti_records` | `id`, `user_id`, `registration_number`, `raw_question`, `input_language`, `english_question`, `translation_status`, `intent_json`, `authority_id`, `draft_text`, `draft_language`, `english_draft_text`, `status`, `filed_at`, `due_date`, `first_appeal_draft` | Primary RTI lifecycle record |
+| `documents` | `id`, `rti_id`, `filename`, `size_bytes`, `category`, `purpose`, `storage_url` | Supporting annexures & BPL proof |
 | `payments` | `id`, `rti_id`, `amount_inr`, `status`, `transaction_ref`, `paid_at` | ₹10 statutory fee or ₹0 exemption record |
 | `status_history` | `id`, `rti_id`, `label`, `detail`, `kind`, `event_date` | Chronological audit & status timeline |
-| `POST /api/rti/analyze` | `{ raw_question }` → `RTIRequest` | Runs intent, suitability, and authority matching |
+| `POST /api/rti/analyze` | `{ raw_question, existing_request_id?, input_language? }` → `RTIRequest` | Translates Hindi/Kannada to English (Sarvam, best effort), then runs intent, suitability (incl. mixed split), and authority matching on the RTI part |
+| `POST /api/language/transcribe` | `{ audioBase64, mimeType, language }` → `{ transcript, language }` | Sarvam speech-to-text (`saaras:v4`, < 30 s); `503` without `SARVAM_API_KEY` |
+| `POST /api/language/translate` | `{ text, source, target }` → `{ translatedText }` | Sarvam text translation (`sarvam-translate:v1`) |
 | `POST /api/rti/:id/draft` | `{ authority_id, regenerate? }` → `{ draftText, draftSummary }` | Generates/regenerates Section 6 draft (LLM or template) |
+| `POST /api/rti/:id/draft/translate` | `{ language: 'en' \| 'hi' \| 'kn' }` → `RTIRequest` | Translates the English draft via Sarvam (paragraph chunks ≤ 1,800 chars) or restores English; `503` without `SARVAM_API_KEY` |
+| `POST /api/rti/:id/documents` | `{ name, sizeBytes, category, purpose? }` → `RTIRequest` | Saves supporting document metadata |
 | `POST /api/rti/:id/validate` | `{ draftText }` → `QualityCheckItem[]` | Executes all 5 statutory pre-filing checks |
 | `PUT /api/rti/:id/applicant` | `{ name, email, mobile, otp }` → `RTIRequest` | Verifies OTP (`123456` in demo) & saves applicant |
 | `POST /api/rti/:id/payment` | `{ simulateResult: 'SUCCESS' \| 'FAILED' }` | Records statutory fee payment or simulated failure |

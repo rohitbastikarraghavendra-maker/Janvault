@@ -1,35 +1,65 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ExternalLink } from 'lucide-react';
+import { VoiceInputButton } from '../components/VoiceInputButton';
 import { WalkthroughWidget } from '../components/WalkthroughWidget';
 import { useRTI } from '../context/RTIContext';
+import { LANGUAGE_LABELS, scriptLanguage } from '../services/api';
+import type { InputLanguage } from '../types/rti';
 
 interface ExamplePrompt {
   label: string;
   text: string;
   tag: string;
+  language: InputLanguage;
 }
+
+const MAX_QUESTION_LENGTH = 1000;
+
+const INPUT_LANGUAGES: InputLanguage[] = ['en', 'hi', 'kn'];
+
+const PLACEHOLDERS: Record<InputLanguage, string> = {
+  en: 'e.g., How much did the Ministry of Health spend on government hospitals in 2025?',
+  hi: 'उदाहरण: 2025 में स्वास्थ्य मंत्रालय ने सरकारी अस्पतालों पर कितना खर्च किया?',
+  kn: 'ಉದಾ: 2024-25 ರಲ್ಲಿ ನಮ್ಮ ವಾರ್ಡ್‌ನ ಬೀದಿ ದೀಪ ನಿರ್ವಹಣೆಗೆ ಮಾಡಿದ ವೆಚ್ಚದ ಮಾಹಿತಿ ನೀಡಿ.',
+};
 
 const EXAMPLE_PROMPTS: ExamplePrompt[] = [
   {
     label: 'Union health spending',
     text: 'How much did the Ministry of Health spend on government hospitals in 2025?',
     tag: 'Central RTI',
+    language: 'en',
   },
   {
     label: 'Medical device procurement',
     text: 'What approvals, procurement expenditure, and regulatory clearances were involved in the procurement of medical devices for Central Government hospitals in 2025?',
     tag: 'Multi-authority',
+    language: 'en',
   },
   {
     label: 'Karnataka hospital spending',
     text: 'Provide the budget allocated and expenditure incurred by the Karnataka Department of Health and Family Welfare for district hospitals during 2024-25.',
     tag: 'State RTI',
+    language: 'en',
   },
   {
     label: 'Broken streetlights',
     text: 'मेरे इलाके में पिछले तीन महीने से स्ट्रीट लाइटें खराब हैं। कई बार शिकायत करने के बाद भी नगर निगम ने उन्हें ठीक नहीं किया है। मैं इस समस्या का समाधान कैसे करवा सकता हूँ?',
     tag: 'Hindi · Grievance',
+    language: 'hi',
+  },
+  {
+    label: 'Road complaint + records',
+    text: 'The road outside my house in Ward 12, Bengaluru is broken and full of potholes, please fix it. Also provide the budget sanctioned and expenditure incurred on road repair in Ward 12 during 2024-25.',
+    tag: 'Grievance + RTI',
+    language: 'en',
+  },
+  {
+    label: 'Streetlight spending (Kannada)',
+    text: 'ನಮ್ಮ ಬಡಾವಣೆಯಲ್ಲಿ ಬೀದಿ ದೀಪಗಳು ಕೆಟ್ಟು ಹೋಗಿವೆ. 2024-25 ರಲ್ಲಿ ನಮ್ಮ ವಾರ್ಡ್‌ನ ಬೀದಿ ದೀಪ ನಿರ್ವಹಣೆಗೆ ಮಾಡಿದ ವೆಚ್ಚದ ಮಾಹಿತಿ ನೀಡಿ.',
+    tag: 'Kannada · Mixed',
+    language: 'kn',
   },
 ];
 
@@ -91,7 +121,7 @@ const SCALE_ITEMS = [
   },
   {
     title: 'Multi-language I/O',
-    desc: 'Accept questions and generate compliant applications across Hindi and regional Schedule VIII languages.',
+    desc: 'Extend voice and text intake beyond English, Hindi, and Kannada to all Schedule VIII languages.',
   },
   {
     title: 'Human Oversight',
@@ -103,17 +133,34 @@ export function HomePage() {
   const navigate = useNavigate();
   const { analyzeQuestion } = useRTI();
   const [question, setQuestion] = useState('');
+  const [language, setLanguage] = useState<InputLanguage>('en');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const trimmedLength = question.trim().length;
+
+  const updateQuestion = (next: string) => {
+    setQuestion(next);
+    // Typing in Devanagari or Kannada script switches the language automatically.
+    const fromScript = scriptLanguage(next);
+    if (fromScript !== 'en' && fromScript !== language) {
+      setLanguage(fromScript);
+    }
+  };
+
+  const appendTranscript = (text: string) => {
+    const combined = question.trim() ? `${question.trimEnd()} ${text}` : text;
+    updateQuestion(combined.slice(0, MAX_QUESTION_LENGTH));
+    setSubmitError(null);
+  };
 
   const submitQuestion = async () => {
     if (!trimmedLength || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await analyzeQuestion(question);
+      await analyzeQuestion(question, undefined, { inputLanguage: language });
       navigate('/suitability');
     } catch (err) {
       setSubmitError(
@@ -150,7 +197,7 @@ export function HomePage() {
               File a Right to Information request in minutes — not weeks of trial and error.
             </h1>
             <p className="mt-4 text-sm sm:text-[15px] leading-relaxed text-primary-100 max-w-xl">
-              Describe what records you need in plain English or Hindi. RTI Navigator checks suitability, matches the responsible Public Information Officer, drafts your Section 6 application, and tracks the 30-day statutory deadline.
+              Describe what records you need in plain English, Hindi, or Kannada — typed or spoken. RTI Navigator checks suitability, matches the responsible Public Information Officer, drafts your Section 6 application, and tracks the 30-day statutory deadline.
             </p>
 
             <WalkthroughWidget />
@@ -165,26 +212,76 @@ export function HomePage() {
             </p>
 
             <form onSubmit={handleSubmit} className="mt-4">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="section-label" id="rti-language-label">
+                  LANGUAGE
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="rti-language-label"
+                  className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950"
+                >
+                  {INPUT_LANGUAGES.map((code) => {
+                    const active = code === language;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        lang={code}
+                        onClick={() => setLanguage(code)}
+                        className={
+                          active
+                            ? 'rounded-md px-3 py-1 text-xs font-semibold bg-white dark:bg-slate-800 text-primary-800 dark:text-primary-200 shadow-sm'
+                            : 'rounded-md px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                        }
+                      >
+                        {LANGUAGE_LABELS[code]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <label htmlFor="rti-question-input" className="sr-only">
                 What information do you need?
               </label>
               <textarea
                 id="rti-question-input"
                 rows={4}
-                maxLength={1000}
+                maxLength={MAX_QUESTION_LENGTH}
+                lang={language}
                 value={question}
-                onChange={(e) => setQuestion(e.target.value)}
+                onChange={(e) => updateQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="e.g., How much did the Ministry of Health spend on government hospitals in 2025?"
+                placeholder={PLACEHOLDERS[language]}
                 className="input-base resize-y min-h-[116px] text-sm leading-relaxed"
               />
 
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Ctrl + Enter to continue</span>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-3">
+                  <VoiceInputButton
+                    language={language}
+                    disabled={submitting}
+                    onTranscript={appendTranscript}
+                    onError={setVoiceError}
+                  />
+                  <span>Ctrl + Enter to continue</span>
+                </div>
                 <span className="tabular-nums font-medium">
-                  {question.length}/1000
+                  {question.length}/{MAX_QUESTION_LENGTH}
                 </span>
               </div>
+
+              {voiceError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                >
+                  {voiceError}
+                </p>
+              )}
 
               {submitError && (
                 <p
@@ -205,7 +302,9 @@ export function HomePage() {
                       type="button"
                       onClick={() => {
                         setQuestion(example.text);
+                        setLanguage(example.language);
                         setSubmitError(null);
+                        setVoiceError(null);
                       }}
                       className="text-left rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-primary-50/70 dark:hover:bg-primary-950/40 hover:border-primary-300 dark:hover:border-primary-700 p-3 transition-colors"
                     >
@@ -308,7 +407,7 @@ export function HomePage() {
                 What RTI Navigator changes
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                RTI Navigator starts from your plain-language question in English or Hindi, screens out grievances with actionable reframing, recommends the likely CPIO/SPIO with match confidence, drafts and validates your Section 6 request, and tracks the 30-day statutory appeal clock.
+                RTI Navigator starts from your plain-language question in English, Hindi, or Kannada, screens out grievances with actionable reframing, recommends the likely CPIO/SPIO with match confidence, drafts and validates your Section 6 request, and tracks the 30-day statutory appeal clock.
               </p>
             </div>
           </div>
