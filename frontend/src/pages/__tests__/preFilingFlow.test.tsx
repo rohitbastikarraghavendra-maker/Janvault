@@ -7,7 +7,6 @@ import { DEMO_STORE_KEY, mockApi } from '../../services/mockApi';
 import { AuthorityPage } from '../AuthorityPage';
 import { DraftPage } from '../DraftPage';
 import { HomePage } from '../HomePage';
-import { QualityCheckPage } from '../QualityCheckPage';
 import { ReadyToFilePage } from '../ReadyToFilePage';
 import { SuitabilityPage } from '../SuitabilityPage';
 
@@ -32,7 +31,6 @@ function renderFlow(initialEntry = '/') {
             <Route path="/suitability" element={<SuitabilityPage />} />
             <Route path="/authority" element={<AuthorityPage />} />
             <Route path="/draft" element={<DraftPage />} />
-            <Route path="/quality-check" element={<QualityCheckPage />} />
             <Route path="/ready-to-file" element={<ReadyToFilePage />} />
             <Route
               path="/filing/:id/applicant"
@@ -115,20 +113,14 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     });
     expect(container.textContent).toContain('Copied!');
 
+    // No separate quality-check page: the draft goes straight to "Ready to file".
     await act(async () => {
-      findButton('Run quality checks').click();
+      findButton('Continue to filing').click();
     });
     await flushUi();
 
-    expect(container.textContent).toContain('Ready to file');
-    const continueFilingBtn = findButton('Continue to filing');
-    expect(continueFilingBtn.disabled).toBe(false);
-
-    await act(async () => {
-      continueFilingBtn.click();
-    });
-    await flushUi();
-
+    expect(container.textContent).toContain('Ready to file.');
+    expect(container.textContent).toContain('Polite and readable');
     expect(container.textContent).toContain('AUTHORITY');
     expect(container.textContent).toContain('JURISDICTION');
     expect(container.textContent).toContain('SUBJECT');
@@ -220,66 +212,38 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     expect(findButton('Continue to authority').disabled).toBe(false);
   });
 
-  it('Negative test: pasting >3,000 chars on /draft fails check #5 on /quality-check and blocks filing until shortened', async () => {
+  it('a draft over 3,000 characters is no longer blocked: the character count is shown for information only', async () => {
     await renderFlow('/draft');
     await flushUi();
 
     const textarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
-    const originalDraft = textarea.value;
-    // Valid wording, just too long (a run of "XXXX" would now be stopped earlier as garbled text)
-    const oversizedDraft = `${originalDraft}\n${'Please provide copies of the related inspection reports for 2025. '.repeat(50)}`;
-
+    const oversizedDraft = `${textarea.value}\n${'Please provide copies of the related inspection reports for 2025. '.repeat(50)}`;
     await act(async () => {
       setNativeTextareaValue(textarea, oversizedDraft);
     });
     expect(container.textContent).toContain(`${oversizedDraft.length} / 3,000 characters`);
 
     await act(async () => {
-      findButton('Run quality checks').click();
+      findButton('Continue to filing').click();
     });
     await flushUi();
 
-    expect(container.textContent).toContain('Action needed');
-    expect(container.textContent).toContain('Within the 3,000-character limit');
-    expect(container.textContent).toContain('FAILED');
-    expect(findButton('Continue to filing').disabled).toBe(true);
-
-    // Go back to draft and shorten back to valid length
-    await act(async () => {
-      const editLink = Array.from(container.querySelectorAll('a')).find((a) =>
-        a.textContent?.includes('Edit draft')
-      ) as HTMLAnchorElement;
-      editLink.click();
-    });
-    await flushUi();
-
-    const textareaAgain = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
-    await act(async () => {
-      setNativeTextareaValue(textareaAgain, originalDraft);
-    });
-    await act(async () => {
-      findButton('Run quality checks').click();
-    });
-    await flushUi();
-
-    expect(container.textContent).toContain('Ready to file');
-    expect(findButton('Continue to filing').disabled).toBe(false);
+    expect(container.textContent).toContain('Ready to file.');
+    expect(container.textContent).not.toContain('Action needed');
   });
 
-  it('Regenerate updates the draft text and appending random text fails checks until regenerated', async () => {
+  it('garbled or offensive text keeps the citizen on the draft until it is fixed', async () => {
     await renderFlow('/draft');
     await flushUi();
 
     const textarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
     const initialDraft = textarea.value;
 
-    // Manipulate generated text with random non-RTI text: "blah" is stopped on the draft page itself
     await act(async () => {
       setNativeTextareaValue(textarea, `${initialDraft}\nSome random information blah.`);
     });
-
     await act(async () => {
-      findButton('Run quality checks').click();
+      findButton('Continue to filing').click();
     });
     await flushUi();
 
@@ -287,44 +251,30 @@ describe('Pre-Filing Intelligence Flow (/suitability -> /ready-to-file)', () => 
     expect(container.textContent).toContain('garbled or meaningless text');
     expect(container.querySelector('#rti-draft-textarea')).not.toBeNull();
 
-    // Unrelated (but readable) text still reaches the quality checks and fails there
     await act(async () => {
-      setNativeTextareaValue(textarea, `${initialDraft}\nSome extra thoughts I had today.`);
+      setNativeTextareaValue(textarea, `${initialDraft}\nYou scumbag officers never reply.`);
     });
     await act(async () => {
-      findButton('Run quality checks').click();
-    });
-    await flushUi();
-
-    expect(container.textContent).toContain('Action needed');
-    expect(findButton('Continue to filing').disabled).toBe(true);
-
-    // Go back to /draft and click Regenerate to restore a distinct, valid Section 6 draft
-    await act(async () => {
-      const editLink = Array.from(container.querySelectorAll('a')).find((a) =>
-        a.textContent?.includes('Edit draft')
-      ) as HTMLAnchorElement;
-      editLink.click();
+      findButton('Continue to filing').click();
     });
     await flushUi();
+    expect(container.textContent).toContain('offensive or abusive words');
+    expect(container.querySelector('#rti-draft-textarea')).not.toBeNull();
 
+    // Regenerate restores a clean draft, which goes straight to "Ready to file".
     await act(async () => {
       findButton('Regenerate').click();
     });
     await flushUi();
-
     expect(container.textContent).toContain('Regenerated!');
     const updatedTextarea = container.querySelector('#rti-draft-textarea') as HTMLTextAreaElement;
-    expect(updatedTextarea.value).not.toBe(initialDraft);
-    expect(updatedTextarea.value).not.toContain('Some random information blah');
+    expect(updatedTextarea.value).not.toContain('scumbag');
 
     await act(async () => {
-      findButton('Run quality checks').click();
+      findButton('Continue to filing').click();
     });
     await flushUi();
-
-    expect(container.textContent).toContain('Ready to file');
-    expect(findButton('Continue to filing').disabled).toBe(false);
+    expect(container.textContent).toContain('Ready to file.');
   });
 
   it('rejects random chatter on /suitability and disables Continue to authority', async () => {

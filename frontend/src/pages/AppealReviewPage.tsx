@@ -19,7 +19,7 @@ import type { AppealCheckItem } from '../types/rti';
 
 /**
  * Pre-filing review of a Section 19(1) First Appeal — the appeal counterpart of the
- * quality-check page. The citizen lands here after pressing "Send appeal".
+ * pre-filing review. The citizen lands here after pressing "Send appeal".
  */
 export function AppealReviewPage() {
   const { id = '' } = useParams();

@@ -77,7 +77,7 @@ const ROUTE_STEPS = [
   {
     num: '03',
     title: 'Prepare the request',
-    desc: 'Draft a structured Section 6 letter and run five statutory quality checks.',
+    desc: 'Draft a structured Section 6 letter, checked for offensive words and garbled text.',
   },
   {
     num: '04',

@@ -30,7 +30,7 @@ const FAQS = [
     eyebrow: 'DEMO SIMULATION',
     question: 'What is real vs. simulated in Demo Mode?',
     answer:
-      'Intent extraction, suitability/jurisdiction rules, authority matching, and all 5 quality checks are real and deterministic. Mobile OTP (123456), ₹10 fee simulation, RTI/YYYY/NNNNN registration numbers, and the Demo Date time-travel clock run locally in your browser without contacting government servers.',
+      'Intent extraction, suitability/jurisdiction rules, authority matching, and the offensive-word and garbled-text check are real and deterministic. Mobile OTP (123456), ₹10 fee simulation, RTI/YYYY/NNNNN registration numbers, and the Demo Date time-travel clock run locally in your browser without contacting government servers.',
   },
 ];
 

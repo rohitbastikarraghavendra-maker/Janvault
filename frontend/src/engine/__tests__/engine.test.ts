@@ -123,7 +123,7 @@ describe('Home Page Examples — Deterministic Rules Engine', () => {
   });
 });
 
-describe('Five Statutory Pre-Filing Quality Checks & Templates', () => {
+describe('Pre-Filing Content Check & Templates', () => {
   const basePrompt =
     'How much did the Ministry of Health spend on government hospitals in 2025?';
   const baseIntent = analyzeIntent(basePrompt);
@@ -135,91 +135,55 @@ describe('Five Statutory Pre-Filing Quality Checks & Templates', () => {
     effectiveDate: '01 Dec 2026',
   });
 
-  it('passes all 5 statutory checks for a valid generated Section 6 draft', () => {
+  it('runs only the offensive-language and garbled-text check, which a generated draft passes', () => {
     const checks = runQualityChecks({
       selectedAuthorityId: 'mohfw',
       intent: baseIntent,
       draftText: baseDraft.draftText,
     });
-    expect(checks).toHaveLength(5);
-    expect(checks.every((c) => c.passed)).toBe(true);
+    expect(checks.map((c) => c.id)).toEqual(['content']);
+    expect(checks[0].passed).toBe(true);
   });
 
-  it('fails check #5 (char_limit) when draft exceeds 3,000 characters', () => {
-    const oversized = `${baseDraft.draftText}\n${'A'.repeat(3001)}`;
-    const checks = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
-      intent: baseIntent,
-      draftText: oversized,
-    });
-    const charCheck = checks.find((c) => c.id === 'char_limit');
-    expect(charCheck?.passed).toBe(false);
-  });
-
-  it('fails authority, jurisdiction, information, and specificity checks on invalid inputs', () => {
+  it('no longer blocks on authority, jurisdiction, wording, specificity or length', () => {
     const checks = runQualityChecks({
       selectedAuthorityId: '',
       intent: { ...baseIntent, level: 'Unknown', period: undefined },
-      draftText: 'Why did you delay? Please fix immediately.',
+      draftText: `Please share the records. ${'Details of the work orders. '.repeat(120)}`,
     });
-    expect(checks.find((c) => c.id === 'authority')?.passed).toBe(false);
-    expect(checks.find((c) => c.id === 'jurisdiction')?.passed).toBe(false);
-    expect(checks.find((c) => c.id === 'information')?.passed).toBe(false);
-    expect(checks.find((c) => c.id === 'specificity')?.passed).toBe(false);
+    expect(checks.every((c) => c.passed)).toBe(true);
   });
 
-  it('rejects random manipulated text, gibberish, stray trailing lines, and vague bullet points', () => {
-    const withRandom = `${baseDraft.draftText}\nSome random information I added here.`;
-    const checksRandom = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
+  it('accepts short all-capitals acronyms such as CCTV, BBMP and PWD', () => {
+    const check = runQualityChecks({
+      selectedAuthorityId: 'state-police',
       intent: baseIntent,
-      draftText: withRandom,
-    });
-    expect(checksRandom.find((c) => c.id === 'specificity')?.passed).toBe(false);
+      draftText: 'Please provide the expenditure on CCTV cameras by BBMP and the PWD in 2024.',
+    })[0];
+    expect(check.passed).toBe(true);
+  });
 
-    const withGibberish = baseDraft.draftText.replace(
-      'operational consumables.',
-      'operational consumables asdfghjkl.'
-    );
-    const checksGibberish = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
-      intent: baseIntent,
-      draftText: withGibberish,
-    });
-    expect(checksGibberish.find((c) => c.id === 'specificity')?.passed).toBe(false);
+  it('fails on offensive words, garbled text, and an empty draft', () => {
+    const run = (draftText: string) =>
+      runQualityChecks({ selectedAuthorityId: 'mohfw', intent: baseIntent, draftText })[0];
 
-    const withVaguePoint = baseDraft.draftText.replace(
-      '4. Copies of utilization certificates, inspection approvals, or audit reports pertaining to 2025.',
-      '4. Tell me something random about the weather today in 2025.'
-    );
-    const checksVague = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
-      intent: baseIntent,
-      draftText: withVaguePoint,
-    });
-    expect(checksVague.find((c) => c.id === 'specificity')?.passed).toBe(false);
+    const offensive = run(`${baseDraft.draftText}
+You scumbag officers never reply.`);
+    expect(offensive.passed).toBe(false);
+    expect(offensive.fixHint).toMatch(/scumbag/i);
 
-    const withMixedGibberish = baseDraft.draftText.replace(
-      'during 2025.',
-      'during 2024-25.2evgrqo4 hvtoii2iq4rhlviu 3g1oc'
-    );
-    const checksMixed = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
-      intent: baseIntent,
-      draftText: withMixedGibberish,
-    });
-    expect(checksMixed.find((c) => c.id === 'specificity')?.passed).toBe(false);
+    for (const garbled of [
+      baseDraft.draftText.replace('operational consumables.', 'operational consumables asdfghjkl.'),
+      baseDraft.draftText.replace('during 2025.', 'during 2024-25.2evgrqo4 hvtoii2iq4rhlviu 3g1oc'),
+      baseDraft.draftText.replace('operational consumables.', 'operational consumables flkdsaj evgrqo.'),
+      `${baseDraft.draftText}\nSome random information I added here.`,
+    ]) {
+      const check = run(garbled);
+      expect(check.passed).toBe(false);
+      expect(check.fixHint).toMatch(/garbled/i);
+    }
 
-    const withLetterGibberish = baseDraft.draftText.replace(
-      'operational consumables.',
-      'operational consumables flkdsaj evgrqo.'
-    );
-    const checksLetters = runQualityChecks({
-      selectedAuthorityId: 'mohfw',
-      intent: baseIntent,
-      draftText: withLetterGibberish,
-    });
-    expect(checksLetters.find((c) => c.id === 'specificity')?.passed).toBe(false);
+    expect(run('   ').passed).toBe(false);
   });
 
   it('cycles through distinct valid Section 6 variants on regenerate', () => {

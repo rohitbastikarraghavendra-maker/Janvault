@@ -1,4 +1,4 @@
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+﻿import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, FileEdit } from 'lucide-react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { FilingStepper } from '../components/FilingStepper';
@@ -42,7 +42,7 @@ export function ReadyToFilePage() {
   const allPassed = checks.every((c) => c.passed);
 
   if (!allPassed) {
-    return <Navigate to="/quality-check" replace />;
+    return <Navigate to="/draft" replace />;
   }
 
   return (
@@ -117,7 +117,7 @@ export function ReadyToFilePage() {
           </div>
         </div>
 
-        {/* Right Column: 5-tick READINESS Card */}
+        {/* Right Column: READINESS Card */}
         <aside className="panel p-6 space-y-4 min-w-0">
           <p className="eyebrow text-emerald-700 dark:text-emerald-400">READINESS</p>
           <ul className="space-y-2.5">

@@ -1,7 +1,7 @@
 # RTI Navigator — Deterministic Rules Engine & Curated Seed Data
 
 > **RTI NAVIGATOR · RULES ENGINE · DOC 04**  
-> Auditable routing logic over 35 topic rules and a curated 77-authority registry, translate-first English rules, Section 6 & 19(1) drafting templates, 5 statutory checks, and First Appeal checks.
+> Auditable routing logic over 35 topic rules and a curated 77-authority registry, translate-first English rules, Section 6 & 19(1) drafting templates, the offensive-word and garbled-text check, and First Appeal checks.
 
 ---
 
@@ -100,19 +100,17 @@ Unlocked automatically when a submitted RTI exceeds 30 days without response. Ad
 
 ---
 
-## 5. Five Statutory Pre-Filing Checks (`qualityChecker.ts`)
+## 5. Pre-Filing Content Check (`qualityChecker.ts`)
 
-| # | Check ID & Title | Exact Pass Condition |
-| --- | --- | --- |
-| 1 | `authority` — **Authority identified** | `selectedAuthorityId` is non-empty and exists in the authority registry. |
-| 2 | `jurisdiction` — **Jurisdiction determined** | `intent.level` is strictly `'Central'` or `'State'` (not `'Unknown'`). |
-| 3 | `information` — **Clearly asks for information** | Draft contains record-seeking terms (`information`, `records`, `budget`, `expenditure`, `copy`, `list`, `details`, `approvals`; always run on the English application), avoids bare opinion/repair demands (`'why did you'`, `'please fix immediately'`), and contains no offensive words. |
-| 4 | `specificity` — **Specific enough to act on** | Draft length `>= 120` chars AND includes a year/financial period OR numbered points (`'1.'`, `'2.'`). |
-| 5 | `char_limit` — **Within the 3,000-character limit** | `draftText.trim().length > 0 && draftText.length <= 3000` (matching `rtionline.gov.in` limit). |
+There is one pre-filing check. Authority, jurisdiction, request wording, specificity and the 3,000-character limit are **no longer checked**; the draft page still shows the character count for information.
 
-**Garbled-text detection** (part of check 4) flags repeated-character spam, placeholders (`asdf`, `lorem ipsum`, `blah`), letter+digit mixes, vowel-less words, `q` without `u`, and 4+ consonant runs. Common English clusters (`ght`, `tch`, `str`, `ngth`, `-nts` …) are collapsed first so words like `thoughts` pass; Devanagari and Kannada words are skipped. Number-word compounds (`30-day`, `5-year`) are judged by their word part, and dotted numbers (`15.06.2025`, `2.5`) are allowed.
+| Check ID & Title | Pass Condition |
+| --- | --- |
+| `content` — **Polite and readable** | The English application is not empty, contains no offensive words (`moderation.ts`), and contains no garbled text (`reviewDraftContent`). |
 
-**On "Run quality checks"** the draft page first runs `reviewDraftContent` and stays on the page with `'Please fix your draft before continuing.'` if the draft contains offensive words or garbled text.
+**Garbled-text detection** flags repeated-character spam, placeholders (`asdf`, `lorem ipsum`, `blah`), letter+digit mixes, vowel-less words, `q` without `u`, and 4+ consonant runs. Common English clusters (`ght`, `tch`, `str`, `ngth`, `-nts` …) are collapsed first so words like `thoughts` pass; Devanagari and Kannada words are skipped. Number-word compounds (`30-day`, `5-year`) are judged by their word part, and dotted numbers (`15.06.2025`, `2.5`) are allowed.
+
+**On "Continue to filing"** the draft page runs `reviewDraftContent` and stays on the page with `'Please fix your draft before continuing.'` if the draft contains offensive words or garbled text. Otherwise it marks the request `READY_TO_FILE` and opens `/ready-to-file` directly; there is no separate quality-check page.
 
 ## 5a. Supporting Document Suggestions (`documentAdvisor.ts`)
 

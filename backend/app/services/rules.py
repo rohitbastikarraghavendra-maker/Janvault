@@ -1407,29 +1407,6 @@ def is_indic_script_text(text: str) -> bool:
     return indic / len(letters) > 0.5
 
 
-def _extract_domain_terms(intent: Dict[str, Any], authority_name: str = "") -> List[str]:
-    combined = f"{intent.get('subject', '')} {' '.join(intent.get('tags', []))} {authority_name}".lower()
-    words = re.findall(r"[a-z0-9\u0900-\u097F]{4,}", combined)
-    stop = {
-        "with",
-        "from",
-        "that",
-        "this",
-        "have",
-        "during",
-        "central",
-        "state",
-        "govt",
-        "government",
-        "department",
-        "ministry",
-        "family",
-        "welfare",
-        "public",
-    }
-    return list(dict.fromkeys(w for w in words if w not in stop))
-
-
 def _find_gibberish_token(trimmed: str) -> Optional[str]:
     for raw_token in trimmed.split():
         clean = raw_token.strip(",;:\"'`!?")
@@ -1466,7 +1443,14 @@ def _find_gibberish_token(trimmed: str) -> Optional[str]:
 
             if re.match(r"^[a-zA-Z]+$", stripped):
                 lower = stripped.lower()
-                if len(lower) >= 3 and not re.search(r"[aeiouy]", lower) and lower not in KNOWN_ZERO_VOWEL_ACRONYMS:
+                # Short all-capitals acronyms such as CCTV, BBMP or PWD are not garbled text.
+                is_short_acronym = len(stripped) <= 6 and stripped == stripped.upper()
+                if (
+                    len(lower) >= 3
+                    and not re.search(r"[aeiouy]", lower)
+                    and lower not in KNOWN_ZERO_VOWEL_ACRONYMS
+                    and not is_short_acronym
+                ):
                     return stripped
                 if re.search(r"q(?!u)", lower) and stripped != stripped.upper():
                     return stripped
@@ -1481,154 +1465,32 @@ def _find_gibberish_token(trimmed: str) -> Optional[str]:
     return None
 
 
-def _find_content_integrity_issue(
-    trimmed: str, intent: Dict[str, Any], authority_name: str = ""
-) -> Optional[str]:
-    if REPEATED_SPAM_RE.search(trimmed):
-        return "Draft contains repeated-character spam. Remove non-meaningful characters."
-    if GIBBERISH_RE.search(trimmed):
-        return "Draft contains placeholder or gibberish text. Replace it with clear official record details."
-    bad_token = _find_gibberish_token(trimmed)
-    if bad_token:
-        return f'Unrecognized or garbled text detected ("{bad_token}"). Remove random characters and keep wording clear.'
-
-    # The structure checks below use English record vocabulary; a draft translated into
-    # Hindi or Kannada is checked for spam, gibberish, and abuse only.
-    if is_indic_script_text(trimmed):
-        return None
-
-    lines =[line.strip() for line in trimmed.splitlines() if line.strip()]
-    date_idx = next((i for i, l in enumerate(lines) if re.match(r"^date\s*:", l, re.I)), -1)
-    if date_idx != -1 and date_idx < len(lines) - 1:
-        return "Remove stray text added after the Date closing line."
-
-    for line in lines:
-        if re.match(r"^\d+[.)]\s*", line):
-            body = re.sub(r"^\d+[.)]\s*", "", line).strip()
-            lower_body = body.lower()
-            if len(body) < 15:
-                return f'Point "{line}" is too short or vague. Specify the exact record or period requested.'
-            if not any(term in lower_body for term in POINT_RECORD_TERMS):
-                return f'Point "{line[:48]}..." does not clearly specify an official record, copy, statement, or data item.'
-
-    domain_terms = _extract_domain_terms(intent, authority_name)
-    if domain_terms and not any(t in trimmed.lower() for t in domain_terms):
-        return "Draft text does not reference your subject or Public Authority. Keep the request focused on the target records."
-
-    subject_idx = next((i for i, l in enumerate(lines) if re.match(r"^subject\s*:", l, re.I)), -1)
-    address_lower = authority_name.lower()
-
-    for i, line in enumerate(lines):
-        lower_line = line.lower()
-        if re.match(r"^\d+[.)]\s*", line):
-            continue
-        if any(lower_line.startswith(prefix) for prefix in BOILERPLATE_PREFIXES):
-            continue
-        if subject_idx != -1 and i < subject_idx:
-            continue
-        if address_lower and address_lower in lower_line:
-            continue
-
-        has_record_or_domain = any(t in lower_line for t in POINT_RECORD_TERMS) and any(
-            v in lower_line for v in REQUEST_VERB_TERMS
-        )
-        is_domain_line = (
-            len(line) >= 20
-            and any(t in lower_line for t in POINT_RECORD_TERMS)
-            and any(d in lower_line for d in domain_terms)
-        )
-        if not has_record_or_domain and not is_domain_line:
-            return f'Unrelated or non-record text detected ("{line[:45]}"). Keep every line focused on specific records under Section 6.'
-
-    return None
-
-
 def run_quality_checks(
     selected_authority_id: Optional[str],
     intent: Dict[str, Any],
     draft_text: str,
 ) -> List[Dict[str, Any]]:
+    """The only pre-filing check: no offensive words and no garbled text (keep in sync with qualityChecker.ts)."""
     trimmed = draft_text.strip()
-    lower = trimmed.lower()
-
-    auth = get_authority_by_id(selected_authority_id)
-    # "Department not identified yet" is a placeholder, not an authority to file with.
-    authority_exists = bool(selected_authority_id and auth and auth["id"] != UNIDENTIFIED_AUTHORITY_ID)
-    jurisdiction_ok = intent.get("level") in ("Central", "State")
-
-    indic = is_indic_script_text(trimmed)
-    has_request_verb = any(v in lower for v in REQUEST_VERB_TERMS) or (
-        indic and any(v in trimmed for v in INDIC_REQUEST_TERMS)
-    )
-    has_record_term = any(t in lower for t in RECORD_SEEKING_TERMS) or (
-        indic and any(t in trimmed for t in INDIC_RECORD_TERMS)
-    )
-    has_bare_demand = bool(BARE_DEMAND_RE.search(trimmed))
-    offensive = find_offensive_terms(trimmed)
-    clearly_asks_info = has_request_verb and has_record_term and not has_bare_demand and not offensive
-    if clearly_asks_info:
-        information_hint = None
+    review = review_draft_content(trimmed)
+    offensive = review["offensiveTerms"]
+    passed = bool(trimmed) and not offensive and not review["gibberishToken"]
+    if passed:
+        hint = None
     elif offensive:
-        information_hint = offensive_language_message(offensive)
+        hint = offensive_language_message(offensive)
+    elif review["gibberishToken"]:
+        hint = f'Remove garbled or meaningless text ("{review["gibberishToken"]}").'
     else:
-        information_hint = (
-            "Use formal request wording for specific records, budgets, copies, or approvals "
-            "without repair demands or complaints."
-        )
-
-    has_period = bool(intent.get("period")) or bool(re.search(r"\b20\d{2}(\s*[-–]\s*\d{2,4})?\b", trimmed))
-    has_numbered = bool(re.search(r"(^|\n)\s*1\.", trimmed) and re.search(r"(^|\n)\s*2\.", trimmed))
-    integrity_issue = (
-        _find_content_integrity_issue(trimmed, intent, auth["name"] if auth else "")
-        if len(trimmed) >= 120
-        else None
-    )
-    specific_enough = len(trimmed) >= 120 and (has_period or has_numbered) and integrity_issue is None
-
-    within_limit = len(trimmed) > 0 and len(draft_text) <= 3000
-
+        hint = "The draft is empty. Write the information you are asking for."
     return [
         {
-            "id": "authority",
-            "title": "Authority identified",
-            "description": "Targets a specific Central or State Public Authority in the registry.",
-            "passed": authority_exists,
-            "fixHint": None
-            if authority_exists
-            else (
-                "We could not identify the department. Name the department or office in your question and analyze it again."
-                if auth and auth["id"] == UNIDENTIFIED_AUTHORITY_ID
-                else "Select a matching Public Authority before proceeding to filing."
-            ),
-        },
-        {
-            "id": "jurisdiction",
-            "title": "Jurisdiction determined",
-            "description": "Confirms whether the records belong to Central or State Government.",
-            "passed": jurisdiction_ok,
-            "fixHint": None if jurisdiction_ok else "Clarify whether the department falls under Central or State jurisdiction.",
-        },
-        {
-            "id": "information",
-            "title": "Clearly asks for information",
-            "description": "Requests identifiable records rather than opinions or immediate physical repairs.",
-            "passed": clearly_asks_info,
-            "fixHint": information_hint,
-        },
-        {
-            "id": "specificity",
-            "title": "Specific enough to act on",
-            "description": "Includes clear scope (>= 120 characters), coherent points, and timeframe.",
-            "passed": specific_enough,
-            "fixHint": None if specific_enough else (integrity_issue or "Include a specific year/period or numbered record points (at least 120 characters)."),
-        },
-        {
-            "id": "char_limit",
-            "title": "Within the 3,000-character limit",
-            "description": "Matches the rtionline.gov.in application text box limit of 3,000 characters.",
-            "passed": within_limit,
-            "fixHint": None if within_limit else f"Shorten the draft to 3,000 characters or move extra detail to annexures (currently {len(draft_text)} characters).",
-        },
+            "id": "content",
+            "title": "Polite and readable",
+            "description": "Free of offensive or abusive words and garbled text.",
+            "passed": passed,
+            "fixHint": hint,
+        }
     ]
 
 

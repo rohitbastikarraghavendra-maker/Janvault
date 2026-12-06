@@ -106,7 +106,7 @@ export interface AuthorityMatchResult {
 }
 
 export interface QualityCheckItem {
-  id: 'authority' | 'jurisdiction' | 'information' | 'specificity' | 'char_limit';
+  id: 'content';
   title: string;
   description: string;
   passed: boolean;

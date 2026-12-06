@@ -1,11 +1,9 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   FileText,
@@ -17,7 +15,7 @@ import { useRTI } from '../context/RTIContext';
 import { getAuthorityById } from '../data/authorities';
 import { englishApplicationText } from '../engine/applicationText';
 import { suggestDocuments } from '../engine/documentAdvisor';
-import { reviewDraftContent, runQualityChecks } from '../engine/qualityChecker';
+import { reviewDraftContent } from '../engine/qualityChecker';
 import { LANGUAGE_LABELS, LANGUAGE_NAMES_EN } from '../services/api';
 import type { InputLanguage } from '../types/rti';
 
@@ -38,6 +36,7 @@ export function DraftPage() {
     updateDraftText,
     generateDraft,
     translateDraft,
+    markReadyToFile,
   } = useRTI();
 
   const targetRequest =
@@ -91,12 +90,6 @@ export function DraftPage() {
   const documentSuggestions = suggestDocuments({ ...targetRequest, draftText: englishText });
 
   const authority = getAuthorityById(targetRequest.selectedAuthorityId);
-  const liveChecks = runQualityChecks({
-    selectedAuthorityId: targetRequest.selectedAuthorityId,
-    intent: targetRequest.intent,
-    draftText: englishText,
-  });
-  const previewChecks = liveChecks.filter((c) => c.id !== 'jurisdiction');
   const charCount = englishText.length;
   const overLimit = charCount > 3000;
 
@@ -160,7 +153,7 @@ export function DraftPage() {
     }
   };
 
-  const handleRunQualityChecks = async () => {
+  const handleContinue = async () => {
     if (saving) return;
     setSaving(true);
     setContentError(null);
@@ -183,7 +176,11 @@ export function DraftPage() {
         );
         return;
       }
-      navigate('/quality-check');
+      // The offensive-word and garbled-text check is the only check before filing.
+      await markReadyToFile(targetRequest.id);
+      navigate('/ready-to-file');
+    } catch (err) {
+      setContentError(err instanceof Error ? err.message : 'Could not continue to filing.');
     } finally {
       setSaving(false);
     }
@@ -295,7 +292,7 @@ export function DraftPage() {
 
           {isReadingCopy && (
             <p className="text-xs rounded-lg bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 px-3 py-2 text-primary-800 dark:text-primary-200">
-              Reading copy in {LANGUAGE_NAMES_EN[draftLanguage]}. Your application is filed in English: switch to English to edit it. Copy, Download and the quality checks use the English application.
+              Reading copy in {LANGUAGE_NAMES_EN[draftLanguage]}. Your application is filed in English: switch to English to edit it. Copy, Download and the content check use the English application.
             </p>
           )}
 
@@ -358,47 +355,18 @@ export function DraftPage() {
             </Link>
             <button
               type="button"
-              onClick={() => void handleRunQualityChecks()}
+              onClick={() => void handleContinue()}
               disabled={saving}
               className="btn-primary gap-1.5"
             >
-              {saving ? 'Checking...' : 'Run quality checks'}
+              {saving ? 'Checking...' : 'Continue to filing'}
               <ArrowRight size={15} />
             </button>
           </div>
         </div>
 
-        {/* Right Column: Live 4-item Quality checks + ABOUT THIS DRAFT */}
+        {/* Right Column: DOCUMENTS TO KEEP READY + ABOUT THIS DRAFT */}
         <aside className="space-y-5 min-w-0">
-          <div className="panel p-6">
-            <p className="eyebrow">QUALITY CHECKS</p>
-            <ul className="mt-3 space-y-2.5">
-              {previewChecks.map((check) => (
-                <li key={check.id} className="flex items-start gap-2.5 text-xs">
-                  {check.passed ? (
-                    <CheckCircle2
-                      size={16}
-                      className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                    />
-                  ) : (
-                    <AlertCircle
-                      size={16}
-                      className="text-amber-500 shrink-0 mt-0.5"
-                    />
-                  )}
-                  <div>
-                    <p className="font-semibold text-slate-900 dark:text-slate-100">
-                      {check.title}
-                    </p>
-                    <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      {check.passed ? check.description : check.fixHint}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-
           <div className="panel p-6">
             <p className="eyebrow flex items-center gap-1.5">
               <FileText size={12} />

@@ -83,7 +83,8 @@ class AuthorityMatchResultSchema(BaseModel):
 
 
 class QualityCheckItemSchema(BaseModel):
-    id: Literal["authority", "jurisdiction", "information", "specificity", "char_limit"]
+    # "content" today; older records may still hold the earlier check ids.
+    id: str
     title: str
     description: str
     passed: bool

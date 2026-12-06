@@ -28,7 +28,7 @@ RTI Navigator follows a restrained, high-trust civic design language inspired by
 | `slate-50` / `slate-950` | `#F8FAFC` / `#020617` | Page canvas background (light / dark) |
 | `white` / `slate-900` | `#FFFFFF` / `#0F172A` | Card (`.panel`) and header background (light / dark) |
 | `slate-200` / `slate-800` | `#E2E8F0` / `#1E293B` | Card, header, and divider hairline borders (light / dark) |
-| `emerald-600` | `#059669` | Passed quality checks, confidence bar fill, Ready to file left border |
+| `emerald-600` | `#059669` | Passed content check, confidence bar fill, Ready to file left border |
 | `amber-500` | `#F59E0B` | Grievance warning alerts and incomplete validation banners |
 | `red-600` | `#DC2626` | OVERDUE KPI heading, overdue badges, validation errors |
 

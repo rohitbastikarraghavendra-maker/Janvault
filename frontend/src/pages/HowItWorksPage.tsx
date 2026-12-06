@@ -19,9 +19,9 @@ const STEPS = [
   {
     num: '03',
     title: 'Prepare the request',
-    subtitle: 'Section 6 Draft & 5 Statutory Checks',
+    subtitle: 'Section 6 Draft & Content Check',
     description:
-      'RTI Navigator generates a structured Section 6 application addressed to the CPIO or SPIO. You can edit, copy, or download it as a .txt file, then verify all five statutory readiness checks including the 3,000-character portal limit.',
+      'RTI Navigator generates a structured Section 6 application addressed to the CPIO or SPIO. You can edit, copy, or download it as a .txt file, then continue straight to filing once it is free of offensive words and garbled text.',
   },
   {
     num: '04',

@@ -169,7 +169,7 @@ export interface AuthorityMatchResult {
 }
 
 export interface QualityCheckItem {
-  id: 'authority' | 'jurisdiction' | 'information' | 'specificity' | 'char_limit';
+  id: 'content'; // the only pre-filing check: offensive words and garbled text
   title: string;
   description: string;
   passed: boolean;
@@ -337,7 +337,7 @@ export interface DemoStoreState {
 | `POST /api/rti/:id/draft` | `{ authority_id, regenerate? }` → `{ draftText, draftSummary }` | Generates/regenerates Section 6 draft (LLM or template) |
 | `POST /api/rti/:id/draft/translate` | `{ language: 'en' \| 'hi' \| 'kn' }` → `RTIRequest` | Makes a read-only reading copy of the English draft via Sarvam (paragraph chunks ≤ 1,800 chars) or restores English; `503` without `SARVAM_API_KEY`. `PUT /draft` returns `409` while a reading copy is shown; checks, ready, submit and appeals always use `englishDraftText` |
 | `POST /api/rti/:id/documents` | `{ name, sizeBytes, category, purpose? }` → `RTIRequest` | Saves supporting document metadata |
-| `POST /api/rti/:id/validate` | `{ draftText }` → `QualityCheckItem[]` | Executes all 5 statutory pre-filing checks |
+| `POST /api/rti/:id/validate` | `{ draftText }` → `QualityCheckItem[]` | Runs the pre-filing content check (offensive words, garbled text) |
 | `PUT /api/rti/:id/applicant` | `{ name, email, mobile, otp }` → `RTIRequest` | Verifies OTP (`123456` in demo) & saves applicant |
 | `POST /api/rti/:id/payment` | `{ simulateResult: 'SUCCESS' \| 'FAILED' }` | Records statutory fee payment or simulated failure |
 | `POST /api/rti/:id/submit` | `{ confirmed: true }` → `RTIRequest` | Issues `RTI/YYYY/NNNNN`, sets 30-day `dueDate`, appends timeline |

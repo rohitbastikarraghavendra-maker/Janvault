@@ -318,7 +318,7 @@ def generate_draft_endpoint(
     record.draft_language = "en"
     record.english_draft_text = None
     record.quality_checks_json = json.dumps(checks)
-    record.next_action = "Run quality checks"
+    record.next_action = "Continue to filing"
     db.commit()
     db.refresh(record)
     return _serialize_record(record)
@@ -340,7 +340,7 @@ def update_draft_endpoint(
     record.quality_checks_json = json.dumps(checks)
     if record.status == "READY_TO_FILE" and not all_passed:
         record.status = "DRAFT"
-    record.next_action = "Ready for quality review" if all_passed else "Fix draft quality checks"
+    record.next_action = "Continue to filing" if all_passed else "Remove offensive or garbled text"
     db.commit()
     db.refresh(record)
     return _serialize_record(record)
@@ -374,7 +374,7 @@ def translate_draft_endpoint(
     record.quality_checks_json = json.dumps(checks)
     if record.status == "READY_TO_FILE" and not all_passed:
         record.status = "DRAFT"
-    record.next_action = "Ready for quality review" if all_passed else "Fix draft quality checks"
+    record.next_action = "Continue to filing" if all_passed else "Remove offensive or garbled text"
     db.commit()
     db.refresh(record)
     return _serialize_record(record)
@@ -406,7 +406,7 @@ def mark_ready_endpoint(rti_id: int, db: Session = Depends(get_db)) -> RTIReques
     checks = run_quality_checks(record.authority_id, intent, _english_draft_source(record))
     if not all(c["passed"] for c in checks):
         raise HTTPException(
-            status_code=400, detail="All five statutory checks must pass before filing."
+            status_code=400, detail="Remove offensive words or garbled text from the draft before filing."
         )
     record.quality_checks_json = json.dumps(checks)
     if record.status == "DRAFT":

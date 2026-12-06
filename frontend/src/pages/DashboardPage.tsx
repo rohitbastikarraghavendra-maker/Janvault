@@ -350,7 +350,7 @@ export function DashboardPage() {
               </h2>
             </div>
             <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Intent signal extraction (in English; Hindi and Kannada requests are translated first), Suitability &amp; Jurisdiction rules engine (Central vs. State, RTI vs. grievance), weighted Authority Recommendation over a curated {AUTHORITIES.length - 1}-authority registry, and all Five Statutory Request Checks run deterministically on your input.
+              Intent signal extraction (in English; Hindi and Kannada requests are translated first), Suitability &amp; Jurisdiction rules engine (Central vs. State, RTI vs. grievance), weighted Authority Recommendation over a curated {AUTHORITIES.length - 1}-authority registry, and the offensive-word and garbled-text check run deterministically on your input.
             </p>
           </div>
 

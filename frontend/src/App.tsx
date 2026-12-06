@@ -14,7 +14,6 @@ import { FilingSubmitPage } from './pages/FilingSubmitPage';
 import { HelpPage } from './pages/HelpPage';
 import { HomePage } from './pages/HomePage';
 import { HowItWorksPage } from './pages/HowItWorksPage';
-import { QualityCheckPage } from './pages/QualityCheckPage';
 import { ReadyToFilePage } from './pages/ReadyToFilePage';
 import { ReplyCheckPage } from './pages/ReplyCheckPage';
 import { RequestDetailPage } from './pages/RequestDetailPage';
@@ -30,7 +29,8 @@ export function App() {
             <Route path="/suitability" element={<SuitabilityPage />} />
             <Route path="/authority" element={<AuthorityPage />} />
             <Route path="/draft" element={<DraftPage />} />
-            <Route path="/quality-check" element={<QualityCheckPage />} />
+            {/* The quality-check step was removed: old links go straight to filing. */}
+            <Route path="/quality-check" element={<Navigate to="/ready-to-file" replace />} />
             <Route path="/ready-to-file" element={<ReadyToFilePage />} />
 
             <Route path="/filing/dashboard" element={<DashboardPage />} />

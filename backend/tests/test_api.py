@@ -131,25 +131,22 @@ def test_full_lifecycle_validation_and_submission():
     ).json()
     rti_id = created["id"]
 
-    # Negative check: > 3000 characters fails char_limit check and blocks /ready
-    oversized = created["draftText"] + "\n" + ("A" * 3001)
-    checks_fail = client.post(
-        f"/api/rti/{rti_id}/validate", json={"draftText": oversized}
-    ).json()
-    char_check = next(c for c in checks_fail if c["id"] == "char_limit")
-    assert char_check["passed"] is False
-    assert client.post(f"/api/rti/{rti_id}/ready").status_code == 400
+    # Only offensive words and garbled text are checked; length, wording and specificity are not.
+    checks_ok = client.post(f"/api/rti/{rti_id}/validate", json={"draftText": created["draftText"]}).json()
+    assert [c["id"] for c in checks_ok] == ["content"] and checks_ok[0]["passed"] is True
+    long_but_clean = created["draftText"] + "\n" + "Please provide copies of the inspection reports for 2025. " * 60
+    assert client.post(f"/api/rti/{rti_id}/validate", json={"draftText": long_but_clean}).json()[0]["passed"] is True
 
-    # Manipulated random text & mixed alphanumeric gibberish fail specificity validation
+    # Garbled text fails the check and blocks /ready
     for bad_text in (
+        created["draftText"] + "\n" + ("A" * 3001),
         created["draftText"] + "\nSome random information blah.",
         created["draftText"].replace("during 2025.", "during 2024-25.2evgrqo4 hvtoii2iq4rhlviu 3g1oc"),
     ):
-        checks_random = client.post(
-            f"/api/rti/{rti_id}/validate", json={"draftText": bad_text}
-        ).json()
-        spec_check = next(c for c in checks_random if c["id"] == "specificity")
-        assert spec_check["passed"] is False
+        check = client.post(f"/api/rti/{rti_id}/validate", json={"draftText": bad_text}).json()[0]
+        assert check["passed"] is False
+        assert "garbled" in check["fixHint"]
+    assert client.post(f"/api/rti/{rti_id}/ready").status_code == 400
 
     # Restore valid draft with regenerate=True producing a distinct variant and mark READY_TO_FILE
     regenerated = client.post(
@@ -516,9 +513,9 @@ def test_offensive_language_is_blocked_at_intake_and_in_the_draft():
     ok = client.post("/api/rti/analyze", json={"raw_question": "How much did the Ministry of Health spend on government hospitals in 2025?"}).json()
     edited = ok["draftText"].replace("Date:", "Provide this f*ck information now.\nDate:")
     checks = client.put(f"/api/rti/{ok['id']}/draft", json={"draftText": edited}).json()["qualityChecks"]
-    info = next(c for c in checks if c["id"] == "information")
-    assert info["passed"] is False
-    assert "f***" in info["fixHint"]
+    content = next(c for c in checks if c["id"] == "content")
+    assert content["passed"] is False
+    assert "f***" in content["fixHint"]
 
 
 def test_gibberish_check_accepts_real_words_and_rejects_noise():
@@ -530,6 +527,9 @@ def test_gibberish_check_accepts_real_words_and_rejects_noise():
     }
     assert review_draft_content("Provide records xkcdqwvb now")["gibberishToken"] == "xkcdqwvb"
     assert review_draft_content("ಮಾಹಿತಿ ನೀಡಿ")["gibberishToken"] is None
+    # Short all-capitals acronyms are not garbled text
+    assert review_draft_content("Expenditure on CCTV cameras by BBMP and the PWD in 2024.")["gibberishToken"] is None
+    assert review_draft_content("Provide the cctv records")["gibberishToken"] == "cctv"
 
 
 def test_draft_translation_endpoint(monkeypatch):

@@ -10,7 +10,7 @@ A guided **Right to Information (RTI Act, 2005)** web application for India that
 | --- | --- | --- |
 | **Intake & Suitability** | Translate-first: Hindi (`Devanagari`) and Kannada requests are translated to English before any rule runs, so the engine works on English only. Timeframe extraction, Central vs. State classification, sentence-level grievance vs. RTI screening (mixed requests are split so the grievance part can be removed), and chatter/gibberish rejection | Voice input (speech-to-text) and Hindi/Kannada → English translation via **Sarvam AI** when `SARVAM_API_KEY` is set on the backend; without it, only the built-in Hindi and Kannada examples have a stored translation, and other non-English requests are refused with a clear message rather than misrouted |
 | **Authority Discovery** | 35 `TOPIC_RULES` (health, police, railways, education, land records, water, labour, banking, …) rank the request's topics; a curated 77-authority Central & State registry (`CPIO` / `SPIO` / `FAA`, ministry and department) is linked to those topics, so every department routes to its own office. Confidence tiers, clarifying questions, own-state preference, and an explicit **Department not identified yet** result when nothing matches (it fails the pre-filing check). The registry lives in `backend/app/services/registry.py` and is generated into `frontend/src/data/registry.generated.ts` | — |
-| **Drafting & Checks** | Structured Section 6 drafts built from the citizen's own questions plus profile-specific points (expenditure, application status, police, civic works, general; 3 cycling variants, kept under 2,800 characters), supporting-document suggestions, and 5 statutory pre-filing checks (3,000-character limit, garbled-text and offensive-language detection) | A Hindi or Kannada **reading copy** of the draft via **Sarvam AI** when `SARVAM_API_KEY` is set (the application is always checked and filed in English); optional LLM drafting when `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured on the FastAPI backend |
+| **Drafting & Checks** | Structured Section 6 drafts built from the citizen's own questions plus profile-specific points (expenditure, application status, police, civic works, general; 3 cycling variants, kept under 2,800 characters), supporting-document suggestions, and one pre-filing check: the draft must be free of offensive words and garbled text (the character count is shown for information) | A Hindi or Kannada **reading copy** of the draft via **Sarvam AI** when `SARVAM_API_KEY` is set (the application is always checked and filed in English); optional LLM drafting when `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured on the FastAPI backend |
 | **Reply Analysis & Appeals** | PIO reply PDFs are read in the browser (`pdf.js`, text-based PDFs up to 15 MB / 60 pages; scanned replies can be pasted as text). Every numbered question is matched to the reply and marked **Answered / Incomplete / Missing / Requires follow-up / Refused**. Possible appeal grounds (unanswered points, missing documents, partial or unexplained refusals, cited exemptions, referrals, unrelated or late replies) are listed for the citizen to tick before an evidence-backed Section 19(1) appeal is built. **Send appeal** opens a pre-filing appeal review (FAA addressed, application identified, grounds, relief, readability; 30-day limit as a warning) before the appeal is filed with an `FA/YYYY/NNNNN` reference. Rupee figures (sanctioned, released, spent, balance) are pulled into a chart and table, with computed figures marked | Hindi/Kannada replies are translated to English for analysis via **Sarvam AI** when `SARVAM_API_KEY` is set |
 | **Filing & Tracking** | — | Mobile OTP (`123456`), statutory `₹10` fee (`₹0` BPL exempt) Success/Failure test buttons, local registration code (`RTI/YYYY/NNNNN`), and the Demo Date time-travel clock (`+7d`, `+31d`, `Run 30-day demo →`) |
 
@@ -25,11 +25,11 @@ A guided **Right to Information (RTI Act, 2005)** web application for India that
    - **Broken streetlights (Hindi):** Devanagari detection → English translation + Grievance Redirect (`CPGRAMS / PGPortal`) with 1-click **Reframe as RTI**.
    - **Road complaint + records:** Mixed request — the grievance sentence is flagged, the office to complain to is named, and **Remove grievance part and continue** keeps only the RTI part.
    - **Streetlight spending (Kannada):** Kannada detection → English translation + mixed grievance/RTI split (the draft can be read in Kannada; the application is filed in English).
-2. **Pre-Filing Intelligence (`/suitability` → `/authority` → `/draft` → `/quality-check` → `/ready-to-file`)** — Editable Section 6 draft with `Copy`, `Download .txt`, and `Regenerate` variants, plus 5 statutory checks gating filing.
+2. **Pre-Filing Intelligence (`/suitability` → `/authority` → `/draft` → `/ready-to-file`)** — Editable Section 6 draft with `Copy`, `Download .txt`, and `Regenerate` variants. **Continue to filing** checks only for offensive words and garbled text, then goes straight to *Ready to file* (the old `/quality-check` link redirects there).
 3. **5-Step Guided Filing Wizard (`/filing/:id/applicant` → `documents` → `payment` → `review` → `submit`)** — Explicit `Send demo OTP` + `Verify OTP` (`123456`), optional BPL Section 7(5) exemption, local document metadata, simulated `₹10` payment, and `RTI/YYYY/NNNNN` receipt download.
 4. **My RTIs Dashboard & First Appeal (`/filing/dashboard` & `/filing/:id`)** — KPI counters (`ACTIVE`, `OVERDUE`, `SUBMITTED`), Demo Date time-travel bar, two options on every RTI (**Application details** and **Check reply**), synthetic Status Timeline, and editable Section 19(1) First Appeal unlocked after 30 days under Section 7(2) / Section 7(6).
 5. **Reply Analysis (`/filing/:id/reply` & `/check-reply`)** — A separate reply checker for every RTI. Upload the PIO's reply PDF (or paste its text) on any filed RTI; saving it marks the RTI *Reply received*; RTIs filed elsewhere can be brought in through **Check a reply** by uploading the original application. The page shows a point-by-point table (Original question | Government response | Assessment), a financial dashboard when the reply contains rupee figures, and a reviewable list of appeal grounds that feeds the evidence-backed First Appeal (due within 30 days of the reply).
-6. **Appeal Review & Filing (`/filing/:id/appeal`)** — **Send appeal** saves the appeal and opens a review like the pre-filing quality check: blocking checks, the appeal text, a confirmation box, and **File first appeal**, which records the `FA/YYYY/NNNNN` reference, the Section 19(6) decision date, and a timeline entry. A filed appeal can no longer be edited.
+6. **Appeal Review & Filing (`/filing/:id/appeal`)** — **Send appeal** saves the appeal and opens a review page: blocking checks, the appeal text, a confirmation box, and **File first appeal**, which records the `FA/YYYY/NNNNN` reference, the Section 19(6) decision date, and a timeline entry. A filed appeal can no longer be edited.
 
 ---
 
@@ -63,7 +63,7 @@ rti-navigator/
 │       │                            # draftGenerator, qualityChecker, appealGenerator,
 │       │                            # signals, textMatch, responseAnalyzer, appealGrounds,
 │       │                            # appealChecker, applicationText
-│       ├── pages/                   # All 18 routes + Vitest DOM tests
+│       ├── pages/                   # 17 pages + Vitest DOM tests
 │       ├── services/                # api.ts, mockApi.ts, httpApi.ts, languageApi.ts,
 │       │                            # mockResponseApi.ts, httpResponseApi.ts (response service)
 │       └── types/                   # Shared domain TypeScript interfaces
@@ -131,10 +131,10 @@ npm run dev
 | `GET /api/rti/{id}` | Fetch a single RTI record with documents, payment, and timeline |
 | `POST /api/rti/analyze` | Analyze question (`raw_question`, optional `input_language` `en`/`hi`/`kn`): translation, intent, suitability incl. mixed split, authority match, initial draft |
 | `POST /api/rti/{id}/draft` | Generate or cycle Section 6 draft (`authority_id`, `regenerate`) |
-| `PUT /api/rti/{id}/draft` | Update Section 6 draft text and recompute quality checks |
+| `PUT /api/rti/{id}/draft` | Update Section 6 draft text and recompute the content check |
 | `POST /api/rti/{id}/draft/translate` | Translate the draft into `hi` / `kn` via Sarvam, or restore the English draft (`en`) |
-| `POST /api/rti/{id}/validate` | Run all 5 statutory pre-filing checks |
-| `POST /api/rti/{id}/ready` | Transition `DRAFT` → `READY_TO_FILE` when all 5 checks pass |
+| `POST /api/rti/{id}/validate` | Run the pre-filing content check (offensive words, garbled text) |
+| `POST /api/rti/{id}/ready` | Transition `DRAFT` → `READY_TO_FILE` when the content check passes |
 | `PUT /api/rti/{id}/applicant` | Verify OTP (`123456`) and save applicant / BPL exemption |
 | `POST /api/rti/{id}/documents` | Attach simulated document metadata (`ANNEXURE` or `BPL_PROOF`) |
 | `DELETE /api/rti/{id}/documents/{doc_id}` | Remove an attached document |

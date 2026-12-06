@@ -127,8 +127,8 @@ function createSeedRequest(effectiveIso: string): RTIRequest {
     timeline: [
       {
         id: 'seed-1-created',
-        label: 'Draft & Quality Checks Passed',
-        detail: `Matched ${authorityMatch.recommended.name} (${authorityMatch.recommended.score}%) and verified all 5 statutory checks.`,
+        label: 'Draft Prepared',
+        detail: `Matched ${authorityMatch.recommended.name} (${authorityMatch.recommended.score}%) and drafted the Section 6 application.`,
         date: effectiveIso,
         kind: 'success',
       },
@@ -447,7 +447,7 @@ export const mockApi: RTIApiClient = {
       draftLanguage: 'en',
       englishDraftText: undefined,
       qualityChecks,
-      nextAction: 'Run quality checks',
+      nextAction: 'Continue to filing',
     };
     saveStore(replaceRequest(state, updated));
     return updated;
@@ -474,7 +474,7 @@ export const mockApi: RTIApiClient = {
       englishDraftText: undefined,
       qualityChecks,
       status: req.status === 'READY_TO_FILE' && !allPassed ? 'DRAFT' : req.status,
-      nextAction: allPassed ? 'Ready for quality review' : 'Fix draft quality checks',
+      nextAction: allPassed ? 'Continue to filing' : 'Remove offensive or garbled text',
     };
     saveStore(replaceRequest(state, updated));
     return updated;
@@ -505,7 +505,7 @@ export const mockApi: RTIApiClient = {
       draftLanguage: language,
       englishDraftText: language === 'en' ? undefined : englishSource,
       qualityChecks,
-      nextAction: allPassed ? 'Ready for quality review' : 'Fix draft quality checks',
+      nextAction: allPassed ? 'Continue to filing' : 'Remove offensive or garbled text',
     };
     saveStore(replaceRequest(latest, updated));
     return updated;
@@ -541,7 +541,7 @@ export const mockApi: RTIApiClient = {
     });
     const allPassed = qualityChecks.every((c) => c.passed);
     if (!allPassed) {
-      throw new Error('All five statutory checks must pass before filing.');
+      throw new Error('Remove offensive words or garbled text from the draft before filing.');
     }
 
     const updated: RTIRequest = {
